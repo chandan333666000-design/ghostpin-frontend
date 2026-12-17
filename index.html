@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#09090f">
+  <meta name="description" content="GHOSTPIN — leave something real. Find it somewhere real.">
+  <title>GHOSTPIN — Leave a trace.</title>
+  <link rel="preconnect" href="https://unpkg.com">
+  <link rel="preconnect" href="https://server.arcgisonline.com">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <button type="button" class="brand-lockup" id="brandHome" aria-label="Center map on me">
+        <span class="brand-mark"><i></i><i></i><i></i></span>
+        <span><b>GHOST<span>PIN</span></b><small>LEAVE A TRACE.</small></span>
+      </button>
+      <div class="top-actions">
+        <button type="button" class="crown-pill" id="crownButton" title="Area crowns"><span class="crown-icon">♛</span><strong id="crownCount">0</strong><small>AREA</small></button>
+        <button type="button" class="icon-btn friends-trigger" id="friendsButton" aria-label="Friends" title="Friends"><span class="friends-glyph">◎</span><span class="friend-label">FRIENDS</span><b class="online-dot"></b></button>
+        <button type="button" class="profile-chip" id="profileButton" aria-label="Open profile">
+          <span class="avatar avatar-small" id="topAvatar">G</span><span class="profile-tag" id="topTag">@ghost#0000</span><span class="chevron">⌄</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="map-stage">
+      <div id="map" aria-label="Live location map"></div>
+      <div class="map-vignette"></div>
+      <div class="map-hud hud-top-left">
+        <div class="hud-badges">
+          <div class="live-indicator" id="liveIndicator"><span></span> LIVE FIELD</div>
+          <div class="sync-badge" id="syncBadge">LOCAL MODE</div>
+        </div>
+        <div class="coords" id="coordReadout">LOCATING SIGNAL...</div>
+      </div>
+      <div class="map-hud hud-top-right">
+        <button type="button" class="map-tool" id="locateButton" title="Center on my location" aria-label="Center on my location">⌖</button>
+        <button type="button" class="map-tool" id="demoButton" title="Toggle Demo Walk / Live GPS" aria-label="Toggle Demo Walk">↝</button>
+        <button type="button" class="map-tool hidden" id="demoStepButton" title="Advance Demo Walk" aria-label="Advance Demo Walk">»</button>
+      </div>
+      <div class="radar-overlay" aria-hidden="true"><span></span><span></span><span></span></div>
+      <div class="map-bottom-hud">
+        <div class="nearby-status"><span class="pulse-dot"></span><span id="nearbyText">SCANNING YOUR TURF</span></div>
+        <div class="map-legend">
+          <span><i class="legend-dot cyan"></i> FRIEND</span>
+          <span><i class="legend-dot pink"></i> MYSTERY</span>
+          <span><i class="legend-dot purple"></i> CAPSULE</span>
+          <span><i class="legend-dot gold"></i> TURF</span>
+        </div>
+      </div>
+      <div class="map-controls">
+        <button type="button" class="round-control" id="zoomIn" aria-label="Zoom in">+</button>
+        <button type="button" class="round-control" id="zoomOut" aria-label="Zoom out">−</button>
+      </div>
+    </main>
+
+    <button type="button" class="create-fab" id="createButton" aria-label="Create a drop"><span>+</span><small>DROP</small></button>
+
+    <div class="bottom-dock">
+      <div class="dock-copy"><b>THE WORLD IS YOUR INBOX.</b><span>Leave a drop. Make someone find it.</span></div>
+      <button type="button" class="dock-action" id="quickCreate">CREATE DROP <span>↗</span></button>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+  <!-- First-run onboarding -->
+  <div class="modal-backdrop onboarding-backdrop hidden" id="onboardingModal">
+    <section class="modal-card onboarding-card">
+      <div class="modal-kicker"><span class="mini-pulse"></span> SIGNAL FOUND / NEW PLAYER</div>
+      <div class="onboard-logo"><span class="brand-mark large"><i></i><i></i><i></i></span></div>
+      <h1>YOUR WORLD.<br><em>YOUR HIDEOUT.</em></h1>
+      <p class="muted">Pick your identity. Then go leave something out there.</p>
+      <label class="field-label" for="displayName">DISPLAY NAME</label>
+      <input class="text-input" id="displayName" maxlength="18" placeholder="What should we call you?" autocomplete="nickname">
+      <div class="field-label avatar-label">CHOOSE YOUR SIGNAL</div>
+      <div class="color-options" id="avatarColors">
+        <button type="button" class="color-swatch selected" data-color="#00f5d4" style="--swatch:#00f5d4" aria-label="Cyan"></button>
+        <button type="button" class="color-swatch" data-color="#9b5de5" style="--swatch:#9b5de5" aria-label="Purple"></button>
+        <button type="button" class="color-swatch" data-color="#ff2a6d" style="--swatch:#ff2a6d" aria-label="Pink"></button>
+        <button type="button" class="color-swatch" data-color="#ffc857" style="--swatch:#ffc857" aria-label="Gold"></button>
+        <button type="button" class="color-swatch" data-color="#f2f2ff" style="--swatch:#f2f2ff" aria-label="White"></button>
+      </div>
+      <div class="tag-preview">YOUR TAG <strong id="tagPreview">@player#0000</strong></div>
+      <button type="button" class="primary-button full" id="startButton">ENTER THE FIELD <span>↗</span></button>
+      <small class="fine-print">NO OTP. NO WAITING. JUST YOU OUT THERE.</small>
+    </section>
+  </div>
+
+  <!-- Friends -->
+  <div class="modal-backdrop hidden" id="friendsModal">
+    <section class="modal-card friends-card">
+      <div class="modal-header"><div><div class="modal-kicker">YOUR CREW</div><h2>FRIEND <em>LINK</em></h2></div><button type="button" class="close-button" data-close="friendsModal">×</button></div>
+      <div class="invite-panel">
+        <div><small>YOUR GHOSTPIN TAG</small><strong id="inviteTag">@ghost#0000</strong></div>
+        <button type="button" class="secondary-button" id="copyInvite">COPY INVITE LINK ↗</button>
+      </div>
+      <div class="qr-placeholder"><div class="qr-grid" aria-hidden="true"></div><div><b>YOUR SIGNAL CARD</b><small>SHARE YOUR ?ADD= LINK<br>AUTO-ADDS ON OPEN</small></div><span class="qr-corner">✳</span></div>
+      <label class="field-label" for="friendSearch">ADD FRIEND BY @TAG</label>
+      <div class="search-row"><input class="text-input" id="friendSearch" placeholder="@username or @username#1234"><button type="button" class="primary-button" id="addFriendButton">ADD</button></div>
+      <div class="section-line"><span>YOUR CREW</span><small id="friendCount">03 CONNECTED</small></div>
+      <div class="friend-list" id="friendList"></div>
+    </section>
+  </div>
+
+  <!-- Profile -->
+  <div class="modal-backdrop hidden" id="profileModal">
+    <section class="modal-card profile-card">
+      <div class="modal-header"><div class="modal-kicker">PLAYER DOSSIER</div><button type="button" class="close-button" data-close="profileModal">×</button></div>
+      <div class="profile-hero"><div class="avatar avatar-xl" id="profileAvatar">G</div><div><h2 id="profileName">GHOST</h2><p id="profileTag">@ghost#0000</p><span class="rank-badge">♛ FIELD EXPLORER</span></div></div>
+      <div class="stats-grid">
+        <div><strong id="statDrops">0</strong><small>DROPS MADE</small></div>
+        <div><strong id="statUnlocked">0</strong><small>UNLOCKED</small></div>
+        <div><strong id="statCrowns">0</strong><small>AREA CROWNS</small></div>
+      </div>
+      <div class="profile-note"><span class="pulse-dot"></span> <span id="profileSyncNote">YOUR TURF IS WAITING. GO CLAIM IT.</span></div>
+      <button type="button" class="secondary-button full" id="editIdentity">EDIT DISPLAY NAME & COLOUR</button>
+    </section>
+  </div>
+
+  <!-- Create drop -->
+  <div class="sheet-backdrop hidden" id="createSheet">
+    <section class="bottom-sheet create-sheet">
+      <div class="sheet-grabber"></div>
+      <div class="sheet-heading"><div><div class="modal-kicker">LEAVE SOMETHING BEHIND</div><h2>CREATE A <em>DROP</em></h2></div><button type="button" class="close-button" data-close="createSheet">×</button></div>
+      <div class="step-indicator"><span class="active" id="stepDot1">01 <b>CREATE</b></span><i></i><span id="stepDot2">02 <b>SEND TO</b></span></div>
+      <div class="sheet-scroll">
+        <div id="createStepOne">
+          <div class="field-label">CHOOSE YOUR DROP TYPE</div>
+          <div class="drop-types">
+            <button type="button" class="type-card selected" data-type="text"><span class="type-icon">✎</span><b>TEXT NOTE</b><small>Words that wait.</small></button>
+            <button type="button" class="type-card" data-type="voice"><span class="type-icon">◖))</span><b>VOICE NOTE</b><small>Up to 15s audio.</small></button>
+            <button type="button" class="type-card" data-type="photo"><span class="type-icon">◉</span><b>PHOTO SNAP</b><small>Snap or upload.</small></button>
+            <button type="button" class="type-card" data-type="video"><span class="type-icon">▶</span><b>VIDEO SNAP</b><small>Max 10s / 5MB.</small></button>
+          </div>
+
+          <!-- 1. Text Note -->
+          <div id="textContentGroup" class="content-group">
+            <label class="field-label" for="dropText">YOUR MESSAGE</label>
+            <textarea class="text-input text-area" id="dropText" maxlength="240" placeholder="Leave a thought, a secret, a challenge..."></textarea>
+            <div class="char-count"><span id="charCount">0</span>/240</div>
+          </div>
+
+          <!-- 2. Voice Note -->
+          <div id="voiceContentGroup" class="content-group hidden">
+            <div class="voice-recorder">
+              <div class="voice-orb" id="voiceOrb"><span>◖))</span></div>
+              <div class="voice-state" id="voiceState">VOICE CHANNEL READY</div>
+              <div class="waveform" id="waveform"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+              <div class="record-time" id="recordTime">00:00 <small>/ 00:15</small></div>
+              <div class="record-actions">
+                <button type="button" class="record-button" id="recordButton"><span>●</span> TAP TO RECORD</button>
+                <button type="button" class="secondary-button hidden" id="stopRecordButton">■ STOP</button>
+              </div>
+              <audio id="voicePreview" controls playsinline class="voice-preview hidden"></audio>
+              <button type="button" class="text-button hidden" id="rerecordButton">↻ RECORD AGAIN</button>
+              <small class="fine-print">MIC PERMISSION REQUIRED · MAX 15 SECONDS</small>
+            </div>
+          </div>
+
+          <!-- 3. Photo Snap -->
+          <div id="photoContentGroup" class="content-group hidden">
+            <div class="snap-box" id="photoBox">
+              <div class="snap-picker" id="photoPicker">
+                <div class="snap-icon">◉</div>
+                <div class="snap-title">SNAP OR UPLOAD PHOTO</div>
+                <small class="fine-print">AUTO-COMPRESSED TO WEBP / JPEG UNDER 500 KB</small>
+                <div class="snap-btn-row">
+                  <button type="button" class="primary-button" id="openPhotoCamBtn">OPEN CAMERA</button>
+                  <label class="secondary-button upload-label" for="photoUploadInput">GALLERY UPLOAD</label>
+                  <input type="file" id="photoUploadInput" accept="image/*" class="hidden">
+                </div>
+              </div>
+
+              <div class="cam-stage hidden" id="photoCamStage">
+                <video id="photoCamVideo" autoplay playsinline webkit-playsinline muted></video>
+                <div class="cam-overlay-controls">
+                  <button type="button" class="cam-ctrl-btn" id="photoFlipBtn" title="Switch camera" aria-label="Switch camera">⇄</button>
+                  <button type="button" class="cam-shutter-btn" id="photoShutterBtn" title="Take photo" aria-label="Take photo"><span></span></button>
+                  <button type="button" class="cam-ctrl-btn" id="photoCamCancelBtn" title="Cancel camera" aria-label="Cancel camera">×</button>
+                </div>
+              </div>
+
+              <div class="snap-preview-stage hidden" id="photoPreviewStage">
+                <div class="snap-media-frame">
+                  <img id="photoPreviewImg" alt="Photo snap preview">
+                  <div class="snap-caption-bar">
+                    <input type="text" id="photoCaption" class="snap-caption-input" maxlength="100" placeholder="Add a 1-line caption...">
+                  </div>
+                </div>
+                <div class="snap-preview-meta">
+                  <span class="media-badge" id="photoSizeBadge">READY</span>
+                  <button type="button" class="text-button" id="retakePhotoBtn">↻ RETAKE / REPLACE</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 4. Video Snap -->
+          <div id="videoContentGroup" class="content-group hidden">
+            <div class="snap-box" id="videoBox">
+              <div class="snap-picker" id="videoPicker">
+                <div class="snap-icon">▶</div>
+                <div class="snap-title">RECORD OR UPLOAD VIDEO</div>
+                <small class="fine-print">MAX 10 SECONDS · MAX 5 MB (FREE-TIER SAFE)</small>
+                <div class="snap-btn-row">
+                  <button type="button" class="primary-button" id="openVideoCamBtn">RECORD VIDEO</button>
+                  <label class="secondary-button upload-label" for="videoUploadInput">GALLERY UPLOAD</label>
+                  <input type="file" id="videoUploadInput" accept="video/*" class="hidden">
+                </div>
+              </div>
+
+              <div class="cam-stage hidden" id="videoCamStage">
+                <video id="videoCamVideo" autoplay playsinline webkit-playsinline muted></video>
+                <div class="cam-timer-pill" id="videoRecTimer">00:00 / 00:10</div>
+                <div class="cam-overlay-controls">
+                  <button type="button" class="cam-ctrl-btn" id="videoFlipBtn" title="Switch camera" aria-label="Switch camera">⇄</button>
+                  <button type="button" class="cam-shutter-btn video-shutter" id="videoRecToggleBtn" title="Record or stop video" aria-label="Record or stop video"><span></span></button>
+                  <button type="button" class="cam-ctrl-btn" id="videoCamCancelBtn" title="Cancel camera" aria-label="Cancel camera">×</button>
+                </div>
+              </div>
+
+              <div class="snap-preview-stage hidden" id="videoPreviewStage">
+                <div class="snap-media-frame">
+                  <video id="videoPreviewPlayer" autoplay playsinline webkit-playsinline muted loop controls></video>
+                  <div class="snap-caption-bar">
+                    <input type="text" id="videoCaption" class="snap-caption-input" maxlength="100" placeholder="Add a 1-line caption...">
+                  </div>
+                </div>
+                <div class="snap-preview-meta">
+                  <span class="media-badge" id="videoSizeBadge">READY</span>
+                  <button type="button" class="text-button" id="retakeVideoBtn">↻ RETAKE / REPLACE</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="toggle-row">
+            <div><b>ANONYMOUS / MYSTERY MODE</b><small>Hide your identity until they unlock it.</small></div>
+            <label class="switch"><input type="checkbox" id="mysteryToggle"><span></span></label>
+          </div>
+          <div id="clueGroup" class="content-group hidden"><label class="field-label" for="mysteryClue">ONE-LINE CLUE <span class="optional">OPTIONAL</span></label><input class="text-input" id="mysteryClue" maxlength="80" placeholder="A hint to find the unknown..."></div>
+          <div class="field-label expiry-label">DROP EXPIRY / LOCK</div>
+          <div class="expiry-options">
+            <button type="button" class="expiry-option selected" data-expiry="2h"><b>2H</b><small>QUICK SECRET</small></button>
+            <button type="button" class="expiry-option" data-expiry="24h"><b>24H</b><small>ALL DAY</small></button>
+            <button type="button" class="expiry-option" data-expiry="capsule"><b>∞</b><small>TIME CAPSULE</small></button>
+          </div>
+          <div id="capsuleDateGroup" class="content-group hidden"><label class="field-label" for="capsuleDate">UNLOCK ON</label><input class="text-input" type="datetime-local" id="capsuleDate"></div>
+          <button type="button" class="primary-button full step-next" id="toRecipients">NEXT: CHOOSE YOUR CREW <span>→</span></button>
+        </div>
+
+        <div id="createStepTwo" class="hidden">
+          <div class="send-location"><span class="pulse-dot"></span><div><b>DROP LOCATION LOCKED</b><small id="dropLocationText">YOUR CURRENT GPS POSITION · 30M RADIUS</small></div></div>
+          <div class="field-label">SEND TO YOUR CREW</div>
+          <div class="recipient-list" id="recipientList"></div>
+          <div class="public-toggle-row"><div class="public-icon">◎</div><div><b>PUBLIC TURF</b><small>Everyone nearby can discover it.</small></div><label class="switch"><input type="checkbox" id="publicToggle"><span></span></label></div>
+          <div class="send-summary" id="sendSummary">0 FRIENDS SELECTED</div>
+          <button type="button" class="primary-button full" id="dropHereButton">DROP HERE <span class="lock-label">(30M LOCK)</span> ↗</button>
+          <button type="button" class="text-button back-button" id="backToCreate">← BACK TO CREATE</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Pin details -->
+  <div class="modal-backdrop hidden" id="pinModal">
+    <section class="modal-card pin-card">
+      <div class="pin-card-top"><span class="pin-type-badge" id="pinTypeBadge">MYSTERY DROP</span><button type="button" class="close-button" data-close="pinModal">×</button></div>
+      <div class="pin-title-row"><div><div class="modal-kicker" id="pinMeta">FIELD SIGNAL · JUST NOW</div><h2 id="pinTitle">A SECRET <em>WAITS.</em></h2></div><div class="pin-mini-orb" id="pinMiniOrb">✳</div></div>
+      <div class="locked-message" id="lockedMessage"><div class="lock-symbol">⌑</div><b>OUT OF RANGE</b><p id="distanceText">Walk closer to unlock this drop.</p><div class="distance-track"><i id="distanceProgress"></i></div><small>30M PROXIMITY REQUIRED</small></div>
+      <div class="unlocked-ready hidden" id="unlockedReady"><div class="ready-rings">◎</div><b>YOU FOUND THE SIGNAL</b><p id="readySubtitle">Get close. Open the camera. Claim what's hidden.</p><button type="button" class="primary-button full" id="openARButton">OPEN AR CAMERA TO UNLOCK ↗</button></div>
+      <div class="pin-foot"><span id="pinExpiry">EXPIRES IN 01:59:59</span><span>⌖ 30M GEOFENCE</span></div>
+    </section>
+  </div>
+
+  <!-- AR scanner + Unlocked Reveals -->
+  <div class="ar-screen hidden" id="arScreen">
+    <video id="cameraVideo" autoplay playsinline webkit-playsinline muted></video>
+    <div class="ar-fallback-grid" id="arFallback"></div>
+    <div class="ar-camera-shade"></div>
+    <div class="ar-top" id="arTopBar"><button type="button" class="ar-close" id="closeAR" aria-label="Close AR">×</button><div><b>GHOSTPIN / AR SCANNER</b><small id="arStatus">SCANNING FOR NEARBY SIGNAL</small></div><span class="ar-battery">● LIVE</span></div>
+    <div class="ar-crosshair" id="arCrosshair"><i></i><i></i><i></i><i></i><span>+</span></div>
+    <div class="ar-instructions" id="arInstructions">A SIGNAL IS CLOSE.<br><b>FIND THE ORB.</b></div>
+    <button type="button" class="ar-drop-orb" id="arOrb" aria-label="Scan the drop"><span>✳</span><i></i></button>
+    <div class="ar-bottom" id="arBottomBar"><span>MOVE OR DRAG TO AIM</span><div class="ar-scan-line"></div><small>TAP THE ORB TO DECRYPT</small></div>
+
+    <!-- Card reveal for Text / Voice -->
+    <div class="reveal-card hidden" id="revealCard">
+      <div class="reveal-kicker" id="revealKicker">SIGNAL DECRYPTED · DROP CLAIMED</div>
+      <div class="reveal-spark">✳</div>
+      <h2 id="revealTitle">YOU FOUND IT.</h2>
+      <p id="revealContent"></p>
+      <div class="revealed-by hidden" id="revealedBy"></div>
+      <audio id="revealedVoice" controls playsinline class="revealed-audio hidden"></audio>
+      <button type="button" class="secondary-button hidden" id="playVoiceFallback">▶ TAP TO PLAY VOICE DROP</button>
+      <div class="points-earned" id="revealPoints">+1 <span>TURF POINT</span></div>
+      <button type="button" class="primary-button full" id="finishReveal">BACK TO THE FIELD ↗</button>
+    </div>
+
+    <!-- Full-screen Snapchat-style reveal for Photo / Video -->
+    <div class="media-reveal-stage hidden" id="mediaRevealStage">
+      <img id="revealedPhoto" class="media-reveal-asset hidden" alt="Unlocked Photo Snap">
+      <video id="revealedVideo" class="media-reveal-asset hidden" autoplay playsinline webkit-playsinline muted loop controls></video>
+      <div class="media-reveal-top">
+        <button type="button" class="ar-close" id="closeMediaReveal" aria-label="Close reveal">×</button>
+        <div class="media-reveal-sender">
+          <span class="media-type-pill" id="mediaTypePill">PHOTO SNAP</span>
+          <small id="mediaSenderLabel">@ghost</small>
+        </div>
+        <div class="media-reveal-controls">
+          <button type="button" class="media-ctrl-pill hidden" id="mediaMuteBtn">🔇 UNMUTE</button>
+          <button type="button" class="media-ctrl-pill hidden" id="mediaPlayBtn">❚❚ PAUSE</button>
+        </div>
+      </div>
+      <div class="media-reveal-caption hidden" id="revealedCaption"></div>
+      <div class="media-reveal-bottom">
+        <div class="media-clue-pill hidden" id="mediaCluePill"></div>
+        <div class="media-bottom-row">
+          <div class="points-badge" id="mediaPointsBadge">+1 <span>TURF POINT</span></div>
+          <button type="button" class="primary-button" id="finishMediaReveal">BACK TO THE FIELD ↗</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="app.js"></script>
+</body>
+</html>
