@@ -62,10 +62,32 @@
     <button type="button" class="create-fab" id="createButton" aria-label="Create a drop"><span>+</span><small>DROP</small></button>
 
     <div class="bottom-dock">
-      <div class="dock-copy"><b>THE WORLD IS YOUR INBOX.</b><span>Leave a drop. Make someone find it.</span></div>
-      <button type="button" class="dock-action" id="quickCreate">CREATE DROP <span>↗</span></button>
+      <div class="dock-copy"><b>THE WORLD IS YOUR INBOX.</b><span>Move within 5m to unlock signals.</span></div>
+      <div class="dock-buttons">
+        <button type="button" class="dock-hunt-btn" id="huntButton">AR HUNT ⌖</button>
+        <button type="button" class="dock-action" id="quickCreate">DROP <span>↗</span></button>
+      </div>
     </div>
   </div>
+
+  <!-- Free Fire-style Tactical Top-Corner Minimap (active in Map & AR Hunt) -->
+  <aside class="tactical-minimap" id="tacticalMinimap" aria-label="Tactical GPS minimap">
+    <div class="mini-map-canvas" id="miniMap"></div>
+    <div class="mini-grid-overlay" aria-hidden="true">
+      <div class="mini-prox-ring" id="miniProxRing" title="4.5m proximity ring"></div>
+      <div class="mini-heading-cone" id="miniHeadingCone"></div>
+      <div class="mini-player-dot"></div>
+    </div>
+    <div class="mini-top-bar">
+      <span class="mini-label">RADAR</span>
+      <span class="mini-heading-readout" id="miniHeadingDeg">N 0°</span>
+      <button type="button" class="mini-expand-btn" id="miniExpandBtn" aria-label="Expand minimap" title="Tap to expand minimap">⤢</button>
+    </div>
+    <div class="mini-bottom-bar">
+      <span class="mini-ring-tag">4.5M RING</span>
+      <span class="mini-dist-tag" id="miniTargetDist">SCAN</span>
+    </div>
+  </aside>
 
   <div class="toast-stack" id="toastStack" aria-live="polite"></div>
 
@@ -256,12 +278,12 @@
         </div>
 
         <div id="createStepTwo" class="hidden">
-          <div class="send-location"><span class="pulse-dot"></span><div><b>DROP LOCATION LOCKED</b><small id="dropLocationText">YOUR CURRENT GPS POSITION · 30M RADIUS</small></div></div>
+          <div class="send-location"><span class="pulse-dot"></span><div><b>DROP LOCATION LOCKED</b><small id="dropLocationText">YOUR CURRENT GPS POSITION · 5M UNLOCK ZONE</small></div></div>
           <div class="field-label">SEND TO YOUR CREW</div>
           <div class="recipient-list" id="recipientList"></div>
           <div class="public-toggle-row"><div class="public-icon">◎</div><div><b>PUBLIC TURF</b><small>Everyone nearby can discover it.</small></div><label class="switch"><input type="checkbox" id="publicToggle"><span></span></label></div>
           <div class="send-summary" id="sendSummary">0 FRIENDS SELECTED</div>
-          <button type="button" class="primary-button full" id="dropHereButton">DROP HERE <span class="lock-label">(30M LOCK)</span> ↗</button>
+          <button type="button" class="primary-button full" id="dropHereButton">DROP HERE <span class="lock-label">(5M LOCK)</span> ↗</button>
           <button type="button" class="text-button back-button" id="backToCreate">← BACK TO CREATE</button>
         </div>
       </div>
@@ -273,22 +295,66 @@
     <section class="modal-card pin-card">
       <div class="pin-card-top"><span class="pin-type-badge" id="pinTypeBadge">MYSTERY DROP</span><button type="button" class="close-button" data-close="pinModal">×</button></div>
       <div class="pin-title-row"><div><div class="modal-kicker" id="pinMeta">FIELD SIGNAL · JUST NOW</div><h2 id="pinTitle">A SECRET <em>WAITS.</em></h2></div><div class="pin-mini-orb" id="pinMiniOrb">✳</div></div>
-      <div class="locked-message" id="lockedMessage"><div class="lock-symbol">⌑</div><b>OUT OF RANGE</b><p id="distanceText">Walk closer to unlock this drop.</p><div class="distance-track"><i id="distanceProgress"></i></div><small>30M PROXIMITY REQUIRED</small></div>
-      <div class="unlocked-ready hidden" id="unlockedReady"><div class="ready-rings">◎</div><b>YOU FOUND THE SIGNAL</b><p id="readySubtitle">Get close. Open the camera. Claim what's hidden.</p><button type="button" class="primary-button full" id="openARButton">OPEN AR CAMERA TO UNLOCK ↗</button></div>
-      <div class="pin-foot"><span id="pinExpiry">EXPIRES IN 01:59:59</span><span>⌖ 30M GEOFENCE</span></div>
+      <div class="locked-message" id="lockedMessage">
+        <div class="lock-symbol">⌑</div>
+        <b>SIGNAL LOCKED</b>
+        <p id="distanceText">Move within 5m to unlock.</p>
+        <div class="distance-track"><i id="distanceProgress"></i></div>
+        <small>5M PROXIMITY REQUIRED TO UNLOCK</small>
+        <button type="button" class="secondary-button full pin-hunt-btn" id="huntLockedARButton">HUNT IN AR CAMERA (SEEK TARGET) ⌖</button>
+      </div>
+      <div class="unlocked-ready hidden" id="unlockedReady"><div class="ready-rings">◎</div><b>IN RANGE (≤ 5M)</b><p id="readySubtitle">Signal ready! Open AR camera to decrypt &amp; reveal.</p><button type="button" class="primary-button full" id="openARButton">OPEN AR CAMERA TO UNLOCK ↗</button></div>
+      <div class="pin-foot"><span id="pinExpiry">EXPIRES IN 01:59:59</span><span>⌖ 5M GEOFENCE</span></div>
     </section>
   </div>
 
-  <!-- AR scanner + Unlocked Reveals -->
+  <!-- AR Seek / Hunt Mode + Unlocked Reveals -->
   <div class="ar-screen hidden" id="arScreen">
     <video id="cameraVideo" autoplay playsinline webkit-playsinline muted></video>
     <div class="ar-fallback-grid" id="arFallback"></div>
     <div class="ar-camera-shade"></div>
-    <div class="ar-top" id="arTopBar"><button type="button" class="ar-close" id="closeAR" aria-label="Close AR">×</button><div><b>GHOSTPIN / AR SCANNER</b><small id="arStatus">SCANNING FOR NEARBY SIGNAL</small></div><span class="ar-battery">● LIVE</span></div>
+
+    <div class="ar-top" id="arTopBar">
+      <button type="button" class="ar-close" id="closeAR" aria-label="Close AR">×</button>
+      <div class="ar-top-info">
+        <div class="ar-top-badges">
+          <span class="ar-mode-tag">AR SEEK</span>
+          <span class="ar-status-pill" id="arStatusBadge">SCANNING</span>
+        </div>
+        <small id="arStatus">ACQUIRING SIGNAL BEARING...</small>
+      </div>
+    </div>
+
+    <!-- Tactical Target Selector Strip -->
+    <div class="ar-target-bar" id="arTargetBar">
+      <span class="ar-target-pill" id="arTargetTypePill">TEXT DROP</span>
+      <button type="button" class="ar-next-btn" id="arNextTargetBtn">NEXT TARGET ↻</button>
+    </div>
+
+    <!-- Directional Bearing Ring + Reticle (Light Wars AR inspired) -->
+    <div class="ar-bearing-ring" id="arBearingRing">
+      <div class="ar-bearing-arrow" id="arBearingArrow"><span>▲</span></div>
+    </div>
     <div class="ar-crosshair" id="arCrosshair"><i></i><i></i><i></i><i></i><span>+</span></div>
-    <div class="ar-instructions" id="arInstructions">A SIGNAL IS CLOSE.<br><b>FIND THE ORB.</b></div>
-    <button type="button" class="ar-drop-orb" id="arOrb" aria-label="Scan the drop"><span>✳</span><i></i></button>
-    <div class="ar-bottom" id="arBottomBar"><span>MOVE OR DRAG TO AIM</span><div class="ar-scan-line"></div><small>TAP THE ORB TO DECRYPT</small></div>
+
+    <!-- Live Distance & Alignment Telemetry -->
+    <div class="ar-distance-panel" id="arDistancePanel">
+      <div class="ar-dist-row">
+        <strong id="arDistanceReadout">--m</strong>
+        <span class="ar-align-badge" id="arAlignBadge">SEEKING BEARING</span>
+      </div>
+      <div class="ar-bearing-sub" id="arBearingLabel">CALCULATING DIRECTION...</div>
+      <div class="ar-prox-track"><i id="arProxFill"></i></div>
+    </div>
+
+    <button type="button" class="ar-drop-orb locked" id="arOrb" aria-label="Scan or unlock drop"><span>⌑</span><i></i></button>
+    <div class="ar-instructions" id="arInstructions">MOVE WITHIN <b>5M</b> TO UNLOCK.</div>
+
+    <div class="ar-bottom" id="arBottomBar">
+      <span id="arBottomHint">FOLLOW ARROW · POINT TOWARD TARGET</span>
+      <div class="ar-scan-line"></div>
+      <small id="arBottomSub">LOCKED UNTIL ≤ 5M PROXIMITY</small>
+    </div>
 
     <!-- Card reveal for Text / Voice -->
     <div class="reveal-card hidden" id="revealCard">
