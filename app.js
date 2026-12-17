@@ -1,100 +1,48 @@
-/* GHOSTPIN — Production Frontend (Supabase Free Tier + LocalStorage Fallback) */
+/* GHOSTPIN — Camera-First Real-World AR Game (Supabase + PWA) */
 (() => {
   "use strict";
 
   // =========================================================================
-  // SUPABASE CONFIGURATION (CONNECTED TO LIVE PROJECT)
+  // SUPABASE CONFIGURATION (LIVE PROJECT)
   // =========================================================================
   const SUPABASE_URL = "https://lvcmcsocpltqsndanfuo.supabase.co";
   const SUPABASE_ANON_KEY = "sb_publishable_0CPdmFx6No4qD50wZsRd-A_6lG_zcsu";
   const MEDIA_BUCKET = "ghostpin-media";
 
   const $ = (id) => document.getElementById(id);
-  const STORE_KEY = "ghostpin_v2";
-  const DEFAULT_CENTER = [12.9716, 77.5946]; // Bengaluru demo fallback
+  const STORE_KEY = "ghostpin_v3";
   const GEOFENCE_METERS = 5;
   const PROX_RING_METERS = 4.5;
-  const PHOTO_MAX_BYTES = 500 * 1024;      // 500 KB max compressed photo
-  const VIDEO_MAX_BYTES = 5 * 1024 * 1024; // 5 MB max video (Supabase free-tier safe)
+  const PHOTO_MAX_BYTES = 500 * 1024;
+  const VIDEO_MAX_BYTES = 5 * 1024 * 1024;
   const VIDEO_MAX_SECONDS = 10;
   const VOICE_MAX_SECONDS = 15;
   const COLORS = { friend: "#00f5d4", mystery: "#ff2a6d", capsule: "#9b5de5", public: "#ffc857" };
 
-  const hasSupabaseConfig = Boolean(
-    SUPABASE_URL &&
-    SUPABASE_ANON_KEY &&
-    /^https?:\/\//i.test(SUPABASE_URL.trim()) &&
-    !SUPABASE_URL.includes("YOUR_") &&
-    !SUPABASE_ANON_KEY.includes("YOUR_")
-  );
-
   let sb = null;
-  if (hasSupabaseConfig && window.supabase?.createClient) {
+  if (SUPABASE_URL && SUPABASE_ANON_KEY && window.supabase?.createClient) {
     try {
       sb = window.supabase.createClient(SUPABASE_URL.trim(), SUPABASE_ANON_KEY.trim());
     } catch (err) {
-      console.warn("Supabase init failed, falling back to local mode:", err);
-      sb = null;
+      console.error("Supabase init failed:", err);
     }
   }
   const isLiveSupabase = () => Boolean(sb);
 
-  const demoFriends = [
-    { id: "f_arjun", name: "Arjun", tag: "@arjun", color: "#00f5d4", online: true },
-    { id: "f_rohan", name: "Rohan", tag: "@rohan", color: "#9b5de5", online: true },
-    { id: "f_meghana", name: "Meghana", tag: "@meghana", color: "#ff2a6d", online: false }
-  ];
-
-  const seedDrops = [
-    {
-      id: "seed_1", mediaType: "text", title: "TEXT NOTE",
-      content: "You're doing better than you think. Keep going.", caption: "", mediaUrl: "",
-      lat: DEFAULT_CENTER[0] + 0.0018, lng: DEFAULT_CENTER[1] + 0.0012,
-      createdAt: Date.now() - 1000 * 60 * 18, expiresAt: Date.now() + 1000 * 60 * 60 * 2,
-      unlockAt: null, recipientTags: [], isPublic: true, mystery: false, clue: "",
-      senderName: "Arjun", senderTag: "@arjun", senderColor: "#00f5d4", unlocked: false, owner: false
-    },
-    {
-      id: "seed_2", mediaType: "text", title: "MYSTERY DROP",
-      content: "The best ideas happen when you step outside. Make something real.", caption: "", mediaUrl: "",
-      lat: DEFAULT_CENTER[0] - 0.0013, lng: DEFAULT_CENTER[1] - 0.0017,
-      createdAt: Date.now() - 1000 * 60 * 45, expiresAt: Date.now() + 1000 * 60 * 60 * 22,
-      unlockAt: null, recipientTags: [], isPublic: true, mystery: true, clue: "Where the streets cross.",
-      senderName: "Anonymous", senderTag: "@ghost", senderColor: "#ff2a6d", unlocked: false, owner: false
-    },
-    {
-      id: "seed_3", mediaType: "text", title: "TIME CAPSULE",
-      content: "A message from another moment. Open it when the date arrives.", caption: "", mediaUrl: "",
-      lat: DEFAULT_CENTER[0] + 0.0004, lng: DEFAULT_CENTER[1] - 0.0024,
-      createdAt: Date.now() - 1000 * 60 * 90, expiresAt: Date.now() + 1000 * 60 * 60 * 24 * 5,
-      unlockAt: Date.now() + 1000 * 60 * 60 * 24, recipientTags: [], isPublic: true, mystery: false, clue: "",
-      senderName: "Meghana", senderTag: "@meghana", senderColor: "#9b5de5", unlocked: false, owner: false
-    }
-  ];
-
-  // Local persistence (works seamlessly without Supabase keys)
+  // Persistent one-time user session, connected friends, cached drops, and notifications
   const Store = {
     read() { try { return JSON.parse(localStorage.getItem(STORE_KEY)) || null; } catch { return null; } },
     write(data) { try { localStorage.setItem(STORE_KEY, JSON.stringify(data)); } catch { /* quota guard */ } },
     init() {
       let d = this.read();
       if (!d) {
-        d = {
-          user: null,
-          friends: isLiveSupabase() ? [] : [...demoFriends],
-          drops: isLiveSupabase() ? [] : [...seedDrops],
-          crowns: 0,
-          unlocked: [],
-          demoMode: !isLiveSupabase(),
-          demoIndex: 0
-        };
-        this.write(d);
-      } else if (isLiveSupabase()) {
-        // Strip any local sandbox seed drops/friends when live Supabase is active
-        d.drops = (d.drops || []).filter((x) => !String(x.id).startsWith("seed_") && !String(x.id).startsWith("d_"));
-        d.friends = (d.friends || []).filter((f) => !String(f.id).startsWith("f_"));
+        d = { user: null, friends: [], drops: [], unlocked: [], crowns: 0, notifications: [], lastLatLng: null };
         this.write(d);
       }
+      if (!Array.isArray(d.notifications)) d.notifications = [];
+      if (!Array.isArray(d.friends)) d.friends = [];
+      if (!Array.isArray(d.drops)) d.drops = [];
+      if (!Array.isArray(d.unlocked)) d.unlocked = [];
       return d;
     },
     get() { return this.read() || this.init(); },
@@ -102,77 +50,21 @@
     update(fn) { const d = this.get(); fn(d); this.write(d); return d; }
   };
 
-  // IndexedDB + in-memory Map for local fallback media blobs
-  const LocalMediaDB = (() => {
-    const mem = new Map();
-    let dbPromise = null;
-    function openDB() {
-      if (dbPromise) return dbPromise;
-      if (!window.indexedDB) return Promise.resolve(null);
-      dbPromise = new Promise((resolve) => {
-        try {
-          const req = indexedDB.open("ghostpin_media_db", 1);
-          req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains("blobs")) req.result.createObjectStore("blobs"); };
-          req.onsuccess = () => resolve(req.result);
-          req.onerror = () => resolve(null);
-        } catch { resolve(null); }
-      });
-      return dbPromise;
-    }
-    return {
-      async put(id, blob) {
-        mem.set(id, blob);
-        const db = await openDB();
-        if (!db) return;
-        await new Promise((resolve) => {
-          try {
-            const tx = db.transaction("blobs", "readwrite");
-            tx.objectStore("blobs").put(blob, id);
-            tx.oncomplete = () => resolve();
-            tx.onerror = () => resolve();
-          } catch { resolve(); }
-        });
-      },
-      async get(id) {
-        if (mem.has(id)) return mem.get(id);
-        const db = await openDB();
-        if (!db) return null;
-        return new Promise((resolve) => {
-          try {
-            const tx = db.transaction("blobs", "readonly");
-            const req = tx.objectStore("blobs").get(id);
-            req.onsuccess = () => { if (req.result) mem.set(id, req.result); resolve(req.result || null); };
-            req.onerror = () => resolve(null);
-          } catch { resolve(null); }
-        });
-      }
-    };
-  })();
-
   let state = Store.init();
-  let map = null, miniMap = null, playerMarker = null, playerCircle = null, miniProxCircle = null, miniPlayerMarker = null, dropLayers = new Map(), miniDropLayers = new Map();
-  let currentPosition = null, lastGpsFix = null, watchId = null, realtimeChannel = null;
+  let miniMap = null, miniProxCircle = null, miniPlayerMarker = null, miniDropLayers = new Map();
+  let currentPosition = null, gpsAccuracy = null, lastGpsFix = null, watchId = null, realtimeChannel = null;
   let activeDrop = null, selectedType = "text", selectedExpiry = "2h", selectedColor = "#00f5d4";
-  let pendingInviteTag = null;
-  let userHeadingDeg = 0, hasCompassHeading = false, arTouchYawOffset = 0, arPitchDeg = 65, arTouchPitchOffset = 0, wasInRangeInAR = false, compassListener = null;
+  let pendingInviteTag = null, pendingNotifDropId = null, notifBannerTimer = null, deferredInstallPrompt = null;
+  let userHeadingDeg = 0, hasCompassHeading = false, arTouchYawOffset = 0, arPitchDeg = 65, arTouchPitchOffset = 0;
+  let wasInRangeInAR = false, compassListener = null, cameraStream = null;
 
-  // Media recording & capture state
+  // Creation media state
   let micStream = null, voiceRecorder = null, audioChunks = [], voiceBlob = null, voicePreviewUrl = null, voiceTimer = null, voiceSeconds = 0;
   let photoStream = null, photoFacing = "environment", photoBlob = null, photoPreviewUrl = null;
   let videoStream = null, videoFacing = "environment", videoRecorder = null, videoChunks = [], videoBlob = null, videoPreviewUrl = null, videoTimer = null, videoSeconds = 0, videoDurationSec = 0;
-  let cameraStream = null, orientationHandler = null, activeRevealObjectUrl = null;
-
-  const demoPath = [
-    DEFAULT_CENTER,
-    [DEFAULT_CENTER[0] + 0.00035, DEFAULT_CENTER[1] + 0.0004],
-    [DEFAULT_CENTER[0] + 0.00075, DEFAULT_CENTER[1] + 0.0007],
-    [DEFAULT_CENTER[0] + 0.0011, DEFAULT_CENTER[1] + 0.0003],
-    [DEFAULT_CENTER[0] + 0.0014, DEFAULT_CENTER[1] - 0.0003]
-  ];
 
   // Utilities
   const escapeHTML = (s = "") => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const uid = () => `d_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
   const tagBase = (name) => name.toLowerCase().replace(/[^a-z0-9_]/g, "").slice(0, 14) || "player";
   const makeTag = (name) => `@${tagBase(name)}#${Math.floor(1000 + Math.random() * 9000)}`;
   const normalizeTag = (raw) => {
@@ -194,9 +86,9 @@
   };
   const angleDelta = (targetDeg, headingDeg) => ((targetDeg - headingDeg + 540) % 360) - 180;
   const cardinalDir = (deg) => ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round((((deg % 360) + 360) % 360) / 45) % 8];
-  const position = () => currentPosition || { lat: DEFAULT_CENTER[0], lng: DEFAULT_CENTER[1] };
-  const fmtDistance = (n) => (n < 1000 ? `${Math.round(n)}m` : `${(n / 1000).toFixed(1)}km`);
+  const fmtDistance = (n) => (n < 10 ? `${n.toFixed(1)}m` : n < 1000 ? `${Math.round(n)}m` : `${(n / 1000).toFixed(1)}km`);
   const fmtBytes = (b) => (b < 1024 * 1024 ? `${Math.round(b / 1024)} KB` : `${(b / (1024 * 1024)).toFixed(2)} MB`);
+  const fmtTime = (ts) => new Date(ts || Date.now()).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
   const timeLeft = (ts) => {
     if (!ts || !Number.isFinite(ts)) return "∞";
     const s = Math.max(0, Math.floor((ts - Date.now()) / 1000));
@@ -216,10 +108,17 @@
     setTimeout(() => el.remove(), 3500);
   }
 
-  function openModal(id) { $(id).classList.remove("hidden"); }
+  function openModal(id) {
+    $(id).classList.remove("hidden");
+    updateMinimapVisibility();
+  }
   function closeModal(id) {
     $(id).classList.add("hidden");
-    if (id === "createSheet") stopAllCreateStreams();
+    if (id === "createSheet") {
+      stopAllCreateStreams();
+      startMainCamera();
+    }
+    updateMinimapVisibility();
   }
   function setAvatar(el, name, color) {
     el.textContent = (name || "G").trim().charAt(0).toUpperCase();
@@ -227,48 +126,35 @@
     el.style.setProperty("--avatar", color || "#00f5d4");
   }
 
-  function updateSyncUI() {
-    const badge = $("syncBadge");
-    const note = $("profileSyncNote");
-    if (isLiveSupabase()) {
-      badge.textContent = "SUPABASE LIVE";
-      badge.classList.add("live");
-      if (note) note.textContent = "REALTIME CLOUD SYNC ACTIVE · 30M GEOFENCE VERIFIED";
-    } else {
-      badge.textContent = "LOCAL MODE";
-      badge.classList.remove("live");
-      if (note) note.textContent = "LOCAL SANDBOX ACTIVE · ADD SUPABASE KEYS IN APP.JS FOR LIVE SYNC";
-    }
-
-    const demoActive = Boolean(state.demoMode);
-    $("demoButton").classList.toggle("active", demoActive);
-    $("demoStepButton").classList.toggle("hidden", !demoActive);
-    $("liveIndicator").classList.toggle("demo", demoActive);
-    $("liveIndicator").innerHTML = demoActive ? "<span></span> DEMO WALK" : "<span></span> LIVE FIELD";
+  function updateMinimapVisibility() {
+    const mm = $("tacticalMinimap");
+    if (!mm) return;
+    const hide =
+      !$("onboardingModal").classList.contains("hidden") ||
+      !$("mediaRevealStage").classList.contains("hidden") ||
+      !$("revealCard").classList.contains("hidden");
+    mm.classList.toggle("hidden", hide);
+    if (!hide && miniMap) setTimeout(() => miniMap.invalidateSize(), 60);
   }
 
+  // =========================================================================
+  // IDENTITY & ONE-TIME ONBOARDING
+  // =========================================================================
   function syncIdentity() {
     const u = state.user;
     if (!u) return;
-    $("topTag").textContent = u.tag;
     setAvatar($("topAvatar"), u.name, u.color);
     $("inviteTag").textContent = u.tag;
     $("profileName").textContent = u.name.toUpperCase();
     $("profileTag").textContent = u.tag;
     setAvatar($("profileAvatar"), u.name, u.color);
-    $("crownCount").textContent = state.crowns || 0;
     $("statDrops").textContent = state.drops.filter((d) => d.owner || d.senderTag?.toLowerCase() === u.tag.toLowerCase()).length;
     $("statUnlocked").textContent = state.unlocked.length;
     $("statCrowns").textContent = state.crowns || 0;
-    updateSyncUI();
-  }
-
-  function updateMinimapVisibility() {
-    const mm = $("tacticalMinimap");
-    if (!mm) return;
-    const hide = !$("onboardingModal").classList.contains("hidden") || !$("mediaRevealStage").classList.contains("hidden");
-    mm.classList.toggle("hidden", hide);
-    if (!hide && miniMap) setTimeout(() => miniMap.invalidateSize(), 60);
+    $("profileSyncNote").textContent = isLiveSupabase()
+      ? "SUPABASE REALTIME ACTIVE · PERSISTENT SESSION"
+      : "SUPABASE CLIENT NOT READY";
+    updateAlertsBadge();
   }
 
   function showOnboarding(edit = false) {
@@ -281,7 +167,6 @@
       updateTagPreview();
     }
     openModal("onboardingModal");
-    updateMinimapVisibility();
     setTimeout(() => $("displayName").focus(), 60);
   }
 
@@ -303,16 +188,11 @@
     Store.patch({ user });
     state = Store.get();
     closeModal("onboardingModal");
-    updateMinimapVisibility();
     syncIdentity();
-    toast(old ? "IDENTITY UPDATED" : `WELCOME TO THE FIELD, ${name.toUpperCase()}`);
+    toast(old ? "IDENTITY UPDATED" : `WELCOME TO GHOSTPIN, ${name.toUpperCase()}`);
 
-    if (isLiveSupabase()) {
-      await syncUserToSupabase(user);
-      await loadSupabaseState();
-      subscribeRealtime();
-    }
-    if (!map) initMap();
+    await startMainExperience();
+
     if (pendingInviteTag) {
       const tag = pendingInviteTag;
       pendingInviteTag = null;
@@ -321,117 +201,115 @@
   }
 
   // =========================================================================
-  // MAP & GEOLOCATION (Esri World Dark Gray Base + Reference Labels)
+  // REAL-TIME GPS & CAMERA HARDWARE MANAGEMENT (ZERO DEMO MODE)
   // =========================================================================
-  function initMap() {
-    if (map) return;
-    map = L.map("map", { zoomControl: false, attributionControl: true, preferCanvas: true }).setView(DEFAULT_CENTER, 17);
-    L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", {
-      maxNativeZoom: 16,
-      maxZoom: 20,
-      zIndex: 1,
-      attribution: 'Tiles &copy; Esri &mdash; Esri, DeLorme, NAVTEQ'
-    }).addTo(map);
-    L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}", {
-      maxNativeZoom: 16,
-      maxZoom: 20,
-      zIndex: 2
-    }).addTo(map);
+  async function startMainCamera() {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      $("arScreen").classList.remove("camera-on");
+      return;
+    }
+    if (cameraStream && cameraStream.active) return;
+    try {
+      cameraStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: "environment" } },
+        audio: false
+      });
+      $("cameraVideo").srcObject = cameraStream;
+      await $("cameraVideo").play().catch(() => {});
+      $("arScreen").classList.add("camera-on");
+    } catch {
+      $("arScreen").classList.remove("camera-on");
+      toast("CAMERA PERMISSION DENIED · USING AR RADAR VIEW", "error");
+    }
+  }
 
-    playerMarker = L.marker(DEFAULT_CENTER, {
-      icon: L.divIcon({ className: "", html: '<div class="player-marker"></div>', iconSize: [18, 18], iconAnchor: [9, 9] }),
-      zIndexOffset: 1000
-    }).addTo(map);
-    playerCircle = L.circle(DEFAULT_CENTER, {
-      radius: GEOFENCE_METERS, color: "#00f5d4", weight: 1, opacity: 0.32, fillColor: "#00f5d4", fillOpacity: 0.035
-    }).addTo(map);
+  function pauseMainCamera() {
+    stopStream(cameraStream);
+    cameraStream = null;
+    $("cameraVideo").srcObject = null;
+    $("arScreen").classList.remove("camera-on");
+  }
 
-    map.on("click", (e) => {
-      if (state.demoMode) {
-        currentPosition = { lat: e.latlng.lat, lng: e.latlng.lng };
-        updatePlayerPosition(false);
-        toast("DEMO POSITION MOVED");
+  function setGpsUI(status, text) {
+    const pill = $("gpsStatusPill");
+    const gate = $("gpsGateBanner");
+    pill.classList.remove("locked", "error");
+    if (status === "locked") {
+      pill.classList.add("locked");
+      gate.classList.add("hidden");
+    } else if (status === "error") {
+      pill.classList.add("error");
+      gate.classList.remove("hidden");
+      $("gpsGateMsg").textContent = text;
+    } else {
+      gate.classList.add("hidden");
+    }
+    $("gpsStatusText").textContent = text;
+  }
+
+  function startLocation() {
+    if (!navigator.geolocation) {
+      setGpsUI("error", "GPS NOT SUPPORTED ON THIS DEVICE");
+      toast("REAL GPS IS REQUIRED TO PLAY GHOSTPIN", "error");
+      return;
+    }
+    setGpsUI("waiting", "LOCATING REAL GPS...");
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        onGpsFix(pos);
+        watchLocation();
+      },
+      (err) => {
+        const msg = err?.code === 1
+          ? "LOCATION PERMISSION DENIED · ENABLE GPS"
+          : !window.isSecureContext
+            ? "GPS REQUIRES HTTPS DEPLOYMENT"
+            : "GPS SIGNAL UNAVAILABLE · STEP OUTSIDE";
+        setGpsUI("error", msg);
+        toast(msg, "error");
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 3000 }
+    );
+  }
+
+  function watchLocation() {
+    if (!navigator.geolocation) return;
+    if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+    watchId = navigator.geolocation.watchPosition(
+      onGpsFix,
+      () => { /* ignore transient watch timeout */ },
+      { enableHighAccuracy: true, maximumAge: 2000, timeout: 15000 }
+    );
+  }
+
+  function onGpsFix(pos) {
+    const next = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+    gpsAccuracy = Math.round(pos.coords.accuracy || 0);
+    if (lastGpsFix) {
+      const moved = distanceMeters(lastGpsFix, next);
+      if (moved >= 1.5) {
+        if (!hasCompassHeading) userHeadingDeg = bearingDegrees(lastGpsFix, next);
+        lastGpsFix = { ...next };
       }
-    });
+    } else {
+      lastGpsFix = { ...next };
+    }
+    currentPosition = next;
+    Store.patch({ lastLatLng: next });
+    setGpsUI("locked", gpsAccuracy ? `GPS ±${gpsAccuracy}M` : "GPS LOCKED");
 
-    initMiniMap();
-    startCompassTracking();
-    renderDrops();
-    startLocation();
-    updateSyncUI();
-    updateMinimapVisibility();
+    if (!$("createSheet").classList.contains("hidden")) {
+      $("createGpsReadout").textContent = `${next.lat.toFixed(5)}, ${next.lng.toFixed(5)} · ±${gpsAccuracy || 5}M`;
+      $("dropLocationText").textContent = `${next.lat.toFixed(5)}, ${next.lng.toFixed(5)} · 5M UNLOCK ZONE`;
+    }
+    updateMinimap();
+    updateHeadingUI();
+    updateARHuntHUD();
   }
 
-  function initMiniMap() {
-    if (miniMap || !$("miniMap")) return;
-    miniMap = L.map("miniMap", {
-      zoomControl: false,
-      attributionControl: false,
-      dragging: false,
-      touchZoom: false,
-      scrollWheelZoom: false,
-      doubleClickZoom: false,
-      boxZoom: false,
-      keyboard: false,
-      preferCanvas: true
-    }).setView(DEFAULT_CENTER, 18);
-
-    L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", {
-      maxNativeZoom: 16,
-      maxZoom: 20,
-      zIndex: 1
-    }).addTo(miniMap);
-    L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}", {
-      maxNativeZoom: 16,
-      maxZoom: 20,
-      zIndex: 2
-    }).addTo(miniMap);
-
-    miniProxCircle = L.circle(DEFAULT_CENTER, {
-      radius: PROX_RING_METERS,
-      color: "#00f5d4",
-      weight: 1.5,
-      opacity: 0.75,
-      fillColor: "#00f5d4",
-      fillOpacity: 0.12,
-      interactive: false
-    }).addTo(miniMap);
-
-    miniPlayerMarker = L.marker(DEFAULT_CENTER, {
-      icon: L.divIcon({
-        className: "",
-        html: '<div class="mini-player-marker"><div class="mini-player-cone" id="miniMapCone"></div><div class="mini-player-core"></div></div>',
-        iconSize: [16, 16],
-        iconAnchor: [8, 8]
-      }),
-      zIndexOffset: 900,
-      interactive: false
-    }).addTo(miniMap);
-
-    renderMiniDrops();
-  }
-
-  function dropIconGlyph(d) {
-    if (d.unlockAt) return "∞";
-    return d.mediaType === "photo" ? "◉" : d.mediaType === "video" ? "▶" : d.mediaType === "voice" ? "◖" : "✎";
-  }
-
-  function dropTypeShort(d) {
-    if (d.unlockAt) return "CAPSULE";
-    return d.mediaType === "photo" ? "PHOTO" : d.mediaType === "video" ? "VIDEO" : d.mediaType === "voice" ? "VOICE" : "TEXT";
-  }
-
-  function updateHeadingUI() {
-    const effective = (userHeadingDeg + arTouchYawOffset + 360) % 360;
-    const cone = $("miniHeadingCone");
-    if (cone) cone.style.transform = `translate(-50%, -50%) rotate(${effective}deg)`;
-    const mapCone = $("miniMapCone");
-    if (mapCone) mapCone.style.transform = `translate(-50%, -50%) rotate(${effective}deg)`;
-    const degEl = $("miniHeadingDeg");
-    if (degEl) degEl.textContent = `${cardinalDir(effective)} ${Math.round(effective)}°`;
-    if (!$("arScreen").classList.contains("hidden")) updateARHuntHUD();
-  }
-
+  // =========================================================================
+  // COMPASS & INTERACTIVE EXPANDABLE RADAR (ESRI DARK BASE + REFERENCE)
+  // =========================================================================
   function startCompassTracking() {
     if (compassListener) return;
     compassListener = (e) => {
@@ -445,7 +323,7 @@
         deg = (360 - e.alpha) % 360;
       }
       if (deg == null || !Number.isFinite(deg)) {
-        if (!$("arScreen").classList.contains("hidden")) updateARHuntHUD();
+        updateARHuntHUD();
         return;
       }
       hasCompassHeading = true;
@@ -456,6 +334,95 @@
     window.addEventListener("deviceorientation", compassListener, true);
   }
 
+  function updateHeadingUI() {
+    const effective = (userHeadingDeg + arTouchYawOffset + 360) % 360;
+    const cone = $("miniHeadingCone");
+    if (cone) cone.style.transform = `translate(-50%, -50%) rotate(${effective}deg)`;
+    const mapCone = $("miniMapCone");
+    if (mapCone) mapCone.style.transform = `translate(-50%, -50%) rotate(${effective}deg)`;
+    const degEl = $("miniHeadingDeg");
+    if (degEl) degEl.textContent = `${cardinalDir(effective)} ${Math.round(effective)}°`;
+    updateARHuntHUD();
+  }
+
+  function initMiniMap() {
+    if (miniMap || !$("miniMap")) return;
+    const initial = currentPosition || state.lastLatLng || { lat: 20.5937, lng: 78.9629 };
+    const initialZoom = currentPosition || state.lastLatLng ? 18 : 4;
+    miniMap = L.map("miniMap", {
+      zoomControl: false,
+      attributionControl: false,
+      dragging: false,
+      touchZoom: false,
+      scrollWheelZoom: false,
+      doubleClickZoom: false,
+      boxZoom: false,
+      keyboard: false,
+      preferCanvas: true
+    }).setView([initial.lat, initial.lng], initialZoom);
+
+    L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", {
+      maxNativeZoom: 16, maxZoom: 20, zIndex: 1
+    }).addTo(miniMap);
+    L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}", {
+      maxNativeZoom: 16, maxZoom: 20, zIndex: 2
+    }).addTo(miniMap);
+
+    miniProxCircle = L.circle([initial.lat, initial.lng], {
+      radius: PROX_RING_METERS,
+      color: "#00f5d4",
+      weight: 1.5,
+      opacity: 0.8,
+      fillColor: "#00f5d4",
+      fillOpacity: 0.14,
+      interactive: false
+    }).addTo(miniMap);
+
+    miniPlayerMarker = L.marker([initial.lat, initial.lng], {
+      icon: L.divIcon({
+        className: "",
+        html: '<div class="mini-player-marker"><div class="mini-player-cone" id="miniMapCone"></div><div class="mini-player-core"></div></div>',
+        iconSize: [16, 16],
+        iconAnchor: [8, 8]
+      }),
+      zIndexOffset: 900,
+      interactive: false
+    }).addTo(miniMap);
+
+    renderMiniDrops();
+  }
+
+  function isExpired(d) { return d.expiresAt && d.expiresAt <= Date.now(); }
+
+  function visibleDrops() {
+    const myTag = state.user?.tag?.toLowerCase() || "";
+    return state.drops.filter((d) => {
+      if (isExpired(d)) return false;
+      if (d.isPublic) return true;
+      if (d.owner) return true;
+      if (myTag && d.senderTag?.toLowerCase() === myTag) return true;
+      if (myTag && Array.isArray(d.recipientTags) && d.recipientTags.some((t) => t.toLowerCase() === myTag)) return true;
+      return false;
+    });
+  }
+
+  function dropColor(d) {
+    if (d.unlockAt) return COLORS.capsule;
+    if (d.isPublic) return COLORS.public;
+    if (d.mystery) return COLORS.mystery;
+    return COLORS.friend;
+  }
+
+  function dropIconGlyph(d) {
+    if (d.unlockAt) return "∞";
+    return d.mediaType === "photo" ? "◉" : d.mediaType === "video" ? "▶" : d.mediaType === "voice" ? "◖" : "✎";
+  }
+
+  function dropTypeShort(d) {
+    if (d.unlockAt) return "CAPSULE";
+    return d.mediaType === "photo" ? "PHOTO" : d.mediaType === "video" ? "VIDEO" : d.mediaType === "voice" ? "VOICE" : "MESSAGE";
+  }
+
   function getHuntTarget() {
     const list = visibleDrops();
     if (!list.length) return null;
@@ -463,35 +430,35 @@
       const still = list.find((d) => d.id === activeDrop.id);
       if (still) return still;
     }
-    const pos = position();
-    return [...list].sort((a, b) => distanceMeters(pos, a) - distanceMeters(pos, b))[0] || null;
+    if (!currentPosition) return list[0];
+    return [...list].sort((a, b) => distanceMeters(currentPosition, a) - distanceMeters(currentPosition, b))[0] || null;
   }
 
   function renderRadarDropStrip() {
     const strip = $("radarDropStrip");
     if (!strip) return;
-    const pos = position();
-    const sorted = [...visibleDrops()].sort((a, b) => distanceMeters(pos, a) - distanceMeters(pos, b));
+    const list = visibleDrops();
+    const sorted = currentPosition
+      ? [...list].sort((a, b) => distanceMeters(currentPosition, a) - distanceMeters(currentPosition, b))
+      : list;
     const target = getHuntTarget();
-    const countEl = $("radarCountBadge");
-    if (countEl) {
-      const expanded = $("tacticalMinimap")?.classList.contains("expanded");
-      countEl.textContent = expanded ? `${sorted.length} DROP${sorted.length === 1 ? "" : "S"}` : "";
-    }
+    const expanded = $("tacticalMinimap")?.classList.contains("expanded");
+    $("radarCountBadge").textContent = expanded ? `${sorted.length} DROP${sorted.length === 1 ? "" : "S"}` : "";
+
     if (!sorted.length) {
-      strip.innerHTML = '<div class="radar-empty">NO ACTIVE DROPS NEARBY</div>';
+      strip.innerHTML = '<div class="radar-empty">NO REAL DROPS NEARBY YET · TAP + DROP TO LEAVE ONE</div>';
       return;
     }
     strip.innerHTML = sorted.map((d) => {
-      const dist = distanceMeters(pos, { lat: d.lat, lng: d.lng });
-      const inRange = dist <= GEOFENCE_METERS;
+      const dist = currentPosition ? distanceMeters(currentPosition, { lat: d.lat, lng: d.lng }) : null;
+      const inRange = dist != null && dist <= GEOFENCE_METERS;
       const color = dropColor(d);
       const isTarget = Boolean(target && target.id === d.id);
-      const sub = d.mystery ? (d.clue || "MYSTERY SIGNAL") : (d.caption || d.content || `${d.senderName}`);
+      const senderTxt = d.mystery ? "MYSTERY" : `FROM ${d.senderName}`;
       return `<button type="button" class="radar-drop-chip${isTarget ? " active" : ""}" data-drop-id="${escapeHTML(d.id)}" style="--chip:${color}">
-        <div class="radar-drop-chip-top"><span>${dropIconGlyph(d)} ${dropTypeShort(d)}</span><span>${inRange ? "READY" : "LOCKED"}</span></div>
-        <strong>${inRange ? `≤ ${GEOFENCE_METERS}m` : fmtDistance(dist)}</strong>
-        <small>${escapeHTML(sub)}</small>
+        <div class="radar-drop-chip-top"><span>${dropIconGlyph(d)} ${dropTypeShort(d)}</span><span>${inRange ? "OPEN READY" : "LOCKED"}</span></div>
+        <strong>${dist != null ? (inRange ? `≤ ${GEOFENCE_METERS}m` : fmtDistance(dist)) : "GPS..."}</strong>
+        <small>${escapeHTML(senderTxt)}</small>
       </button>`;
     }).join("");
   }
@@ -502,15 +469,10 @@
     activeDrop = found;
     wasInRangeInAR = false;
     collapseMinimap();
-    map?.flyTo([found.lat, found.lng], 18, { animate: true, duration: 0.45 });
     renderMiniDrops();
     updateMinimap();
-    if (!$("arScreen").classList.contains("hidden")) {
-      updateARHuntHUD();
-      toast(`TARGET LOCKED · ${dropTypeShort(found)}`);
-    } else {
-      openAR();
-    }
+    updateARHuntHUD();
+    toast(`LOCKED ONTO ${dropTypeShort(found)} DROP`);
   }
 
   function renderMiniDrops() {
@@ -518,15 +480,14 @@
     miniDropLayers.forEach((layer) => miniMap.removeLayer(layer));
     miniDropLayers.clear();
     const expanded = $("tacticalMinimap")?.classList.contains("expanded");
-    const pos = position();
     const target = getHuntTarget();
 
     visibleDrops().forEach((d) => {
       const color = dropColor(d);
       const isTarget = Boolean(target && target.id === d.id);
-      const dist = distanceMeters(pos, { lat: d.lat, lng: d.lng });
+      const dist = currentPosition ? distanceMeters(currentPosition, { lat: d.lat, lng: d.lng }) : null;
       const html = expanded
-        ? `<div class="mini-blip-pin${isTarget ? " target" : ""}" style="--blip:${color}"><b>${dropIconGlyph(d)}</b><span>${fmtDistance(dist)}</span></div>`
+        ? `<div class="mini-blip-pin${isTarget ? " target" : ""}" style="--blip:${color}"><b>${dropIconGlyph(d)}</b><span>${dist != null ? fmtDistance(dist) : "•"}</span></div>`
         : `<div class="mini-blip${isTarget ? " target" : ""}" style="--blip:${color}"></div>`;
 
       const icon = L.divIcon({
@@ -549,36 +510,51 @@
 
   function updateMinimap(fitOnExpand = false) {
     if (!miniMap) return;
-    const pos = position();
     const expanded = $("tacticalMinimap")?.classList.contains("expanded");
-    if (miniProxCircle) miniProxCircle.setLatLng([pos.lat, pos.lng]);
-    if (miniPlayerMarker) miniPlayerMarker.setLatLng([pos.lat, pos.lng]);
+    const pos = currentPosition || state.lastLatLng;
+    if (pos) {
+      if (miniProxCircle) miniProxCircle.setLatLng([pos.lat, pos.lng]);
+      if (miniPlayerMarker) miniPlayerMarker.setLatLng([pos.lat, pos.lng]);
+    }
 
-    if (!expanded) {
+    if (!expanded && pos) {
       miniMap.setView([pos.lat, pos.lng], 18, { animate: false });
-    } else if (fitOnExpand) {
+    } else if (expanded && fitOnExpand && pos) {
       const list = visibleDrops();
       const pts = [[pos.lat, pos.lng], ...list.filter((d) => distanceMeters(pos, d) < 5000).map((d) => [d.lat, d.lng])];
-      if (pts.length > 1) {
-        miniMap.fitBounds(L.latLngBounds(pts), { padding: [36, 36], maxZoom: 17, animate: false });
-      } else {
-        miniMap.setView([pos.lat, pos.lng], 17, { animate: false });
-      }
+      if (pts.length > 1) miniMap.fitBounds(L.latLngBounds(pts), { padding: [36, 36], maxZoom: 17, animate: false });
+      else miniMap.setView([pos.lat, pos.lng], 17, { animate: false });
     }
 
     const target = getHuntTarget();
     const distEl = $("miniTargetDist");
     if (!distEl) return;
-    if (!target) {
-      distEl.textContent = "CLEAR";
-      distEl.classList.remove("ready");
-      return;
-    }
-    const dist = distanceMeters(pos, { lat: target.lat, lng: target.lng });
+    if (!currentPosition) { distEl.textContent = "NO GPS"; distEl.classList.remove("ready"); return; }
+    if (!target) { distEl.textContent = "CLEAR"; distEl.classList.remove("ready"); return; }
+    const dist = distanceMeters(currentPosition, { lat: target.lat, lng: target.lng });
     const inRange = dist <= GEOFENCE_METERS;
     distEl.textContent = inRange ? `≤ ${GEOFENCE_METERS}M` : fmtDistance(dist);
     distEl.classList.toggle("ready", inRange);
     if (expanded) renderRadarDropStrip();
+  }
+
+  function expandMinimap() {
+    const mm = $("tacticalMinimap");
+    if (!mm) return;
+    mm.classList.add("expanded");
+    $("radarBackdrop")?.classList.remove("hidden");
+    $("radarDropStrip")?.classList.remove("hidden");
+    $("miniExpandBtn").textContent = "✕";
+    if (miniMap) {
+      miniMap.dragging.enable();
+      miniMap.touchZoom.enable();
+      setTimeout(() => {
+        miniMap.invalidateSize();
+        renderMiniDrops();
+        updateMinimap(true);
+        updateHeadingUI();
+      }, 240);
+    }
   }
 
   function collapseMinimap() {
@@ -601,199 +577,165 @@
     }
   }
 
-  function expandMinimap() {
-    const mm = $("tacticalMinimap");
-    if (!mm) return;
-    mm.classList.add("expanded");
-    $("radarBackdrop")?.classList.remove("hidden");
-    $("radarDropStrip")?.classList.remove("hidden");
-    $("miniExpandBtn").textContent = "✕";
-    if (miniMap) {
-      miniMap.dragging.enable();
-      miniMap.touchZoom.enable();
-      setTimeout(() => {
-        miniMap.invalidateSize();
-        renderMiniDrops();
-        updateMinimap(true);
-        updateHeadingUI();
-      }, 240);
-    }
-  }
-
   function toggleMinimapExpand(e) {
     if (e) e.stopPropagation();
     const mm = $("tacticalMinimap");
     if (!mm) return;
     const isExpanded = mm.classList.contains("expanded");
-    const clickedCloseBtn = e?.target?.closest("#miniExpandBtn");
     if (isExpanded) {
-      if (clickedCloseBtn || e?.target?.id === "radarBackdrop") collapseMinimap();
+      if (e?.target?.closest("#miniExpandBtn") || e?.target?.id === "radarBackdrop") collapseMinimap();
       return;
     }
     expandMinimap();
   }
 
-  function updatePlayerPosition(pan = true) {
-    if (!currentPosition) return;
-    if (lastGpsFix) {
-      const moved = distanceMeters(lastGpsFix, currentPosition);
-      if (moved >= 1.5) {
-        if (!hasCompassHeading) {
-          userHeadingDeg = bearingDegrees(lastGpsFix, currentPosition);
-        }
-        lastGpsFix = { ...currentPosition };
-      }
-    } else {
-      lastGpsFix = { ...currentPosition };
-    }
-
-    const ll = [currentPosition.lat, currentPosition.lng];
-    if (playerMarker) playerMarker.setLatLng(ll);
-    if (playerCircle) playerCircle.setLatLng(ll);
-    $("coordReadout").textContent = `${currentPosition.lat.toFixed(5)} / ${currentPosition.lng.toFixed(5)}`;
-    const activeCount = visibleDrops().length;
-    $("nearbyText").textContent = `${activeCount} SIGNAL${activeCount === 1 ? "" : "S"} IN THE FIELD`;
-    if (pan && map) map.panTo(ll, { animate: true, duration: 0.5 });
-    updateMinimap();
-    updateHeadingUI();
-    refreshActivePin();
-    if (!$("arScreen").classList.contains("hidden")) updateARHuntHUD();
-  }
-
-  function startLocation() {
-    if (state.demoMode) {
-      const pt = demoPath[state.demoIndex % demoPath.length];
-      currentPosition = { lat: pt[0], lng: pt[1] };
-      updatePlayerPosition(false);
-      return;
-    }
-    if (!navigator.geolocation) {
-      toast("GPS NOT AVAILABLE IN BROWSER — DEMO WALK ENABLED", "error");
-      enableDemo();
-      return;
-    }
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        currentPosition = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-        updatePlayerPosition(false);
-        map?.setView([currentPosition.lat, currentPosition.lng], 17);
-        watchLocation();
-      },
-      (err) => {
-        const msg = err?.code === 1
-          ? "GPS PERMISSION DENIED — DEMO WALK ENABLED"
-          : !window.isSecureContext
-            ? "GPS REQUIRES HTTPS — DEMO WALK ENABLED"
-            : "GPS SIGNAL UNAVAILABLE — DEMO WALK ENABLED";
-        toast(msg, "error");
-        enableDemo();
-      },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
-    );
-  }
-
-  function watchLocation() {
-    if (!navigator.geolocation) return;
-    if (watchId !== null) navigator.geolocation.clearWatch(watchId);
-    watchId = navigator.geolocation.watchPosition(
-      (pos) => {
-        if (state.demoMode) return;
-        currentPosition = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-        updatePlayerPosition(false);
-      },
-      () => { /* quiet fallback on intermittent watch timeout */ },
-      { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 }
-    );
-  }
-
-  function enableDemo() {
-    Store.patch({ demoMode: true });
-    state = Store.get();
-    const pt = demoPath[state.demoIndex % demoPath.length];
-    currentPosition = { lat: pt[0], lng: pt[1] };
-    updatePlayerPosition(true);
-    updateSyncUI();
-  }
-
-  function toggleDemo() {
-    if (!state.demoMode) {
-      if (watchId !== null) { navigator.geolocation?.clearWatch(watchId); watchId = null; }
-      enableDemo();
-      toast("DEMO WALK ON · TAP MAP TO TELEPORT OR » TO STEP");
-    } else {
-      Store.patch({ demoMode: false });
-      state = Store.get();
-      updateSyncUI();
-      toast("SWITCHING TO LIVE GPS...");
-      startLocation();
-    }
-  }
-
-  function moveDemo() {
-    if (!state.demoMode) return;
-    state.demoIndex = (state.demoIndex + 1) % demoPath.length;
-    Store.patch({ demoIndex: state.demoIndex });
-    currentPosition = { lat: demoPath[state.demoIndex][0], lng: demoPath[state.demoIndex][1] };
-    updatePlayerPosition(true);
-    toast("DEMO WALK · POSITION ADVANCED");
-  }
-
   // =========================================================================
-  // DROPS, VISIBILITY & SUPABASE SYNC
+  // CAMERA-FIRST AR HUNT & FLOATING 3D SPACE BOX
   // =========================================================================
-  function isExpired(d) { return d.expiresAt && d.expiresAt <= Date.now(); }
-
-  function visibleDrops() {
-    const myTag = state.user?.tag?.toLowerCase() || "";
-    return state.drops.filter((d) => {
-      if (isExpired(d)) return false;
-      if (d.isPublic) return true;
-      if (d.owner) return true;
-      if (myTag && d.senderTag?.toLowerCase() === myTag) return true;
-      if (myTag && Array.isArray(d.recipientTags) && d.recipientTags.some((t) => t.toLowerCase() === myTag)) return true;
-      return false;
-    });
-  }
-
-  function dropColor(d) {
-    if (d.unlockAt) return COLORS.capsule;
-    if (d.isPublic) return COLORS.public;
-    if (d.mystery) return COLORS.mystery;
-    return COLORS.friend;
-  }
-
-  function renderDrops() {
-    if (!map) return;
-    dropLayers.forEach((layer) => map.removeLayer(layer));
-    dropLayers.clear();
+  function updateARHuntHUD() {
     const list = visibleDrops();
-    list.forEach((d) => {
-      const color = dropColor(d);
-      const icon = L.divIcon({
-        className: "",
-        html: `<div class="ghostpin-marker" style="--pin:${color}"><span class="pin-core"></span></div>`,
-        iconSize: [22, 22],
-        iconAnchor: [11, 11]
-      });
-      const marker = L.marker([d.lat, d.lng], { icon }).addTo(map);
-      marker.on("click", () => openDrop(d.id));
-      const ring = L.circle([d.lat, d.lng], {
-        radius: GEOFENCE_METERS, color, weight: 1, opacity: 0.34, fillColor: color, fillOpacity: 0.035, interactive: false
-      }).addTo(map);
-      dropLayers.set(d.id, L.layerGroup([marker, ring]).addTo(map));
-    });
-    $("nearbyText").textContent = `${list.length} SIGNAL${list.length === 1 ? "" : "S"} IN THE FIELD`;
+    const d = getHuntTarget();
+    const emptyEl = $("arEmptyField");
+    const spatialEl = $("arSpatialTarget");
+
+    $("arNextTargetBtn").classList.toggle("hidden", list.length <= 1);
+
+    if (!d) {
+      emptyEl.classList.remove("hidden");
+      spatialEl.classList.add("hidden");
+      $("arEdgeHint").classList.add("hidden");
+      $("arStatusBadge").textContent = "FIELD CLEAR";
+      $("arStatusBadge").classList.remove("ready");
+      $("arTargetTypePill").textContent = "0 DROPS";
+      $("arDistanceReadout").textContent = "--m";
+      $("arAlignBadge").textContent = currentPosition ? "NO TARGETS" : "WAIT GPS";
+      $("arBearingLabel").textContent = "TAP + DROP TO PLACE A REAL-WORLD DROP";
+      $("arProxFill").style.width = "0%";
+      return;
+    }
+
+    emptyEl.classList.add("hidden");
+    spatialEl.classList.remove("hidden");
+    activeDrop = d;
+    $("arTargetTypePill").textContent = `${dropIconGlyph(d)} ${dropTypeShort(d)}`;
+
+    if (!currentPosition) {
+      $("arStatusBadge").textContent = "WAIT GPS";
+      $("arStatusBadge").classList.remove("ready");
+      $("arDistanceReadout").textContent = "--m";
+      $("arAlignBadge").textContent = "GPS NEEDED";
+      $("arBearingLabel").textContent = "ENABLE LOCATION FOR REAL-WORLD DISTANCE";
+      $("arOrbTypeTag").textContent = `${dropIconGlyph(d)} ${dropTypeShort(d)}`;
+      $("arOrbDistTag").textContent = "WAIT GPS";
+      $("arOpenDropBtn").classList.add("hidden");
+      return;
+    }
+
+    const dist = distanceMeters(currentPosition, { lat: d.lat, lng: d.lng });
+    const timeLocked = Boolean(d.unlockAt && d.unlockAt > Date.now());
+    const inRange = dist <= GEOFENCE_METERS && !timeLocked;
+
+    const targetBearing = bearingDegrees(currentPosition, { lat: d.lat, lng: d.lng });
+    const effectiveHeading = (userHeadingDeg + arTouchYawOffset + 360) % 360;
+    const rel = angleDelta(targetBearing, effectiveHeading);
+    const aligned = Math.abs(rel) <= 22;
+
+    // 3D floating drop box movement across camera space
+    const maxShiftX = Math.min(148, window.innerWidth * 0.39);
+    const clampedRel = Math.max(-38, Math.min(38, rel));
+    const shiftX = (clampedRel / 38) * maxShiftX;
+    const effectivePitch = Math.max(15, Math.min(115, arPitchDeg + arTouchPitchOffset));
+    const shiftY = Math.max(-95, Math.min(95, (65 - effectivePitch) * 2.1));
+
+    spatialEl.style.transform = `translate(calc(-50% + ${shiftX.toFixed(1)}px), calc(-50% + ${shiftY.toFixed(1)}px))`;
+    const box = $("arDropBox");
+    box.classList.toggle("unlocked", inRange);
+    box.classList.toggle("locked", !inRange);
+    $("arOrbTypeTag").textContent = `${dropIconGlyph(d)} ${dropTypeShort(d)}`;
+    $("arOrbDistTag").textContent = fmtDistance(dist);
+    $("arBoxGlyph").textContent = dropIconGlyph(d);
+    $("arOrbSenderTag").textContent = d.mystery ? "MYSTERY SIGNAL" : `FROM ${d.senderTag || d.senderName}`;
+    $("arOpenDropBtn").classList.toggle("hidden", !inRange);
+
+    const edgeHint = $("arEdgeHint");
+    if (Math.abs(rel) > 36) {
+      edgeHint.classList.remove("hidden", "left", "right");
+      edgeHint.classList.add(rel > 0 ? "right" : "left");
+      edgeHint.textContent = rel > 0 ? `${Math.round(rel)}° ▶` : `◀ ${Math.round(-rel)}°`;
+    } else {
+      edgeHint.classList.add("hidden");
+    }
+
+    $("arBearingArrow").style.transform = `rotate(${rel}deg)`;
+    $("arBearingRing").classList.toggle("aligned", aligned || inRange);
+    $("arCrosshair").classList.toggle("aligned", aligned || inRange);
+    $("arAlignBadge").classList.toggle("aligned", aligned || inRange);
+    $("arAlignBadge").textContent = inRange ? "≤ 5M IN RANGE" : aligned ? "ALIGNED" : rel > 0 ? "TURN RIGHT" : "TURN LEFT";
+
+    $("arDistanceReadout").textContent = fmtDistance(dist);
+    $("arBearingLabel").textContent = `BEARING ${Math.round(targetBearing)}° ${cardinalDir(targetBearing)} · ${
+      inRange ? "TAP OPEN TO REVEAL" : aligned ? "WALK STRAIGHT AHEAD" : Math.abs(rel) > 135 ? "BEHIND YOU" : rel > 0 ? `${Math.round(rel)}° RIGHT` : `${Math.round(-rel)}° LEFT`
+    }`;
+    $("arProxFill").style.width = `${Math.max(4, Math.min(100, 100 - ((dist - GEOFENCE_METERS) / 45) * 100))}%`;
+
+    const badge = $("arStatusBadge");
+    if (inRange) {
+      if (!wasInRangeInAR) {
+        wasInRangeInAR = true;
+        navigator.vibrate?.(65);
+      }
+      badge.textContent = `IN RANGE ≤ ${GEOFENCE_METERS}M`;
+      badge.classList.add("ready");
+    } else {
+      wasInRangeInAR = false;
+      badge.classList.remove("ready");
+      badge.textContent = timeLocked ? `OPENS ${timeLeft(d.unlockAt)}` : "HUNTING";
+    }
+  }
+
+  function cycleHuntTarget() {
+    const list = visibleDrops();
+    if (!list.length) return;
+    const sorted = currentPosition
+      ? [...list].sort((a, b) => distanceMeters(currentPosition, a) - distanceMeters(currentPosition, b))
+      : list;
+    const idx = sorted.findIndex((d) => d.id === activeDrop?.id);
+    activeDrop = sorted[(idx + 1) % sorted.length];
+    wasInRangeInAR = false;
     renderMiniDrops();
     updateMinimap();
+    updateARHuntHUD();
+    toast(`HUNTING ${dropTypeShort(activeDrop)} DROP`);
   }
 
+  function setupAim() {
+    const screen = $("arScreen");
+    let lastPtr = null;
+    screen.onpointerdown = (e) => {
+      if (e.target.closest("button, aside, .modal-backdrop, .sheet-backdrop, .ar-box-3d")) return;
+      lastPtr = { x: e.clientX, y: e.clientY };
+    };
+    screen.onpointermove = (e) => {
+      if (!lastPtr) return;
+      const dx = e.clientX - lastPtr.x, dy = e.clientY - lastPtr.y;
+      lastPtr = { x: e.clientX, y: e.clientY };
+      arTouchYawOffset = (arTouchYawOffset + dx * 0.45 + 360) % 360;
+      arTouchPitchOffset = Math.max(-45, Math.min(45, arTouchPitchOffset - dy * 0.25));
+      updateHeadingUI();
+    };
+    screen.onpointerup = () => { lastPtr = null; };
+    screen.onpointercancel = () => { lastPtr = null; };
+  }
+
+  // =========================================================================
+  // SUPABASE SYNC, REALTIME & FRIEND NOTIFICATIONS
+  // =========================================================================
   function normalizeSupabaseDrop(row) {
     const myTag = state.user?.tag?.toLowerCase() || "";
     const unlockedSet = new Set(state.unlocked || []);
     return {
       id: row.id,
       mediaType: row.media_type || "text",
-      title: row.unlock_date ? "TIME CAPSULE" : `${(row.media_type || "text").toUpperCase()} DROP`,
       content: row.text_content || "",
       mediaUrl: row.media_url || "",
       caption: row.caption || "",
@@ -818,34 +760,23 @@
   async function syncUserToSupabase(user) {
     if (!isLiveSupabase() || !user) return;
     try {
-      const { error } = await sb.from("users").upsert(
+      await sb.from("users").upsert(
         { tag: user.tag, display_name: user.name, avatar_color: user.color, last_seen: new Date().toISOString() },
         { onConflict: "tag" }
       );
-      if (error) console.warn("Supabase user upsert warning:", error.message);
     } catch (err) {
-      console.warn("Supabase user sync error:", err);
+      console.warn("User upsert warning:", err);
     }
   }
 
   async function loadSupabaseState() {
     if (!isLiveSupabase() || !state.user) return;
     try {
-      // 1. Load unlocked scores for this user
-      const { data: scoreRows } = await sb
-        .from("turf_scores")
-        .select("drop_id, points")
-        .eq("user_tag", state.user.tag);
-
+      const { data: scoreRows } = await sb.from("turf_scores").select("drop_id, points").eq("user_tag", state.user.tag);
       const unlockedIds = (scoreRows || []).map((r) => r.drop_id);
       const totalCrowns = (scoreRows || []).reduce((acc, r) => acc + (r.points || 1), 0);
 
-      // 2. Load friends
-      const { data: friendLinks } = await sb
-        .from("friends")
-        .select("friend_tag")
-        .eq("user_tag", state.user.tag);
-
+      const { data: friendLinks } = await sb.from("friends").select("friend_tag").eq("user_tag", state.user.tag);
       const friendTags = (friendLinks || []).map((f) => f.friend_tag);
       let loadedFriends = [];
       if (friendTags.length) {
@@ -861,9 +792,14 @@
             online: Boolean(match)
           };
         });
+      } else if (state.friends.length) {
+        // Re-sync locally persisted friends to Supabase if needed
+        for (const f of state.friends) {
+          await sb.from("friends").upsert({ user_tag: state.user.tag, friend_tag: f.tag }, { onConflict: "user_tag,friend_tag" });
+        }
+        loadedFriends = state.friends;
       }
 
-      // 3. Load active drops (select metadata columns; secret content unlocked via RPC)
       const { data: dropRows, error: dropErr } = await sb
         .from("drops")
         .select("id, sender_tag, sender_name, sender_color, media_type, is_anonymous, clue, expiry_at, unlock_date, lat, lng, is_public, recipient_tags, created_at")
@@ -872,27 +808,88 @@
         .limit(200);
 
       if (dropErr) {
-        toast("SUPABASE FETCH ERROR · USING CACHED DROPS", "error");
+        toast("SUPABASE SYNC ERROR · CHECK SQL SETUP", "error");
         return;
       }
 
-      Store.patch({
-        unlocked: unlockedIds,
-        crowns: totalCrowns,
-        friends: loadedFriends
-      });
-      state = Store.get();
       const normalized = (dropRows || []).map(normalizeSupabaseDrop);
-      Store.patch({ drops: normalized });
+      Store.patch({ unlocked: unlockedIds, crowns: totalCrowns, friends: loadedFriends, drops: normalized });
       state = Store.get();
 
       renderFriends();
-      renderDrops();
+      renderMiniDrops();
+      updateMinimap();
+      updateARHuntHUD();
       syncIdentity();
     } catch (err) {
       console.warn("loadSupabaseState failed:", err);
-      toast("OFFLINE OR SUPABASE UNREACHABLE · CACHED VIEW", "error");
+      toast("NETWORK UNREACHABLE · USING SAVED CACHE", "error");
     }
+  }
+
+  function pushDropNotification(d) {
+    const myTag = state.user?.tag?.toLowerCase() || "";
+    if (!d || d.owner) return;
+    const isDirect = myTag && Array.isArray(d.recipientTags) && d.recipientTags.some((t) => t.toLowerCase() === myTag);
+    const isFromFriend = state.friends.some((f) => f.tag.toLowerCase() === (d.senderTag || "").toLowerCase());
+    if (!isDirect && !isFromFriend && !d.isPublic) return;
+
+    const already = state.notifications.some((n) => n.dropId === d.id);
+    if (already) return;
+
+    const typeLabel = dropTypeShort(d);
+    const senderLabel = d.mystery ? "MYSTERY PLAYER" : `${d.senderName} (${d.senderTag})`;
+    const dist = currentPosition ? ` · ${fmtDistance(distanceMeters(currentPosition, d))} away` : "";
+    const alertObj = {
+      id: `n_${d.id}`,
+      dropId: d.id,
+      title: `NEW ${typeLabel} DROP`,
+      body: `From ${senderLabel}${dist}`,
+      createdAt: Date.now(),
+      read: false
+    };
+
+    Store.update((s) => {
+      s.notifications.unshift(alertObj);
+      s.notifications = s.notifications.slice(0, 30);
+    });
+    state = Store.get();
+    updateAlertsBadge();
+    navigator.vibrate?.([80, 40, 80]);
+
+    // Show live clickable alert banner
+    pendingNotifDropId = d.id;
+    $("notifBannerTitle").textContent = alertObj.title;
+    $("notifBannerSub").textContent = alertObj.body;
+    $("liveNotifBanner").classList.remove("hidden");
+    if (notifBannerTimer) clearTimeout(notifBannerTimer);
+    notifBannerTimer = setTimeout(() => $("liveNotifBanner").classList.add("hidden"), 7500);
+  }
+
+  function updateAlertsBadge() {
+    const unread = (state.notifications || []).filter((n) => !n.read).length;
+    const badge = $("alertCount");
+    badge.textContent = unread > 9 ? "9+" : String(unread);
+    badge.classList.toggle("hidden", unread === 0);
+  }
+
+  function renderAlertsList() {
+    const listEl = $("alertsList");
+    const alerts = state.notifications || [];
+    if (!alerts.length) {
+      listEl.innerHTML = '<p class="fine-print" style="text-align:center;padding:18px 0;">NO DROP ALERTS YET · CONNECT A FRIEND TO RECEIVE LIVE NOTIFICATIONS</p>';
+      return;
+    }
+    listEl.innerHTML = alerts.map((n) => {
+      const stillActive = visibleDrops().some((d) => d.id === n.dropId);
+      return `<button type="button" class="alert-item${n.read ? "" : " unread"}" data-alert-drop="${escapeHTML(n.dropId)}" data-alert-id="${escapeHTML(n.id)}">
+        <div>
+          <b>${escapeHTML(n.title)}</b>
+          <small>${escapeHTML(n.body)} · ${fmtTime(n.createdAt)}</small>
+        </div>
+        <span class="alert-go">${stillActive ? "HUNT →" : "EXPIRED"}</span>
+      </button>`;
+    }).join("");
   }
 
   function subscribeRealtime() {
@@ -907,16 +904,20 @@
             if (!s.drops.some((x) => x.id === d.id)) s.drops.unshift(d);
           });
           state = Store.get();
-          renderDrops();
+          renderMiniDrops();
+          updateMinimap();
+          updateARHuntHUD();
           syncIdentity();
-          if (!d.owner) toast(`NEW ${d.mediaType.toUpperCase()} SIGNAL NEARBY`);
+          pushDropNotification(d);
         })
         .on("postgres_changes", { event: "DELETE", schema: "public", table: "drops" }, (payload) => {
           const oldId = payload.old?.id;
           if (!oldId) return;
           Store.update((s) => { s.drops = s.drops.filter((x) => x.id !== oldId); });
           state = Store.get();
-          renderDrops();
+          renderMiniDrops();
+          updateMinimap();
+          updateARHuntHUD();
         })
         .subscribe();
     } catch (err) {
@@ -925,60 +926,13 @@
   }
 
   // =========================================================================
-  // PIN DETAILS MODAL
-  // =========================================================================
-  function openDrop(id) {
-    activeDrop = state.drops.find((d) => d.id === id);
-    if (!activeDrop) return;
-    updatePinCard();
-    openModal("pinModal");
-  }
-
-  function updatePinCard() {
-    if (!activeDrop) return;
-    const d = activeDrop;
-    const dist = distanceMeters(position(), { lat: d.lat, lng: d.lng });
-    const timeLocked = Boolean(d.unlockAt && d.unlockAt > Date.now());
-    const outOfRange = dist > GEOFENCE_METERS;
-    const locked = outOfRange || timeLocked;
-    const color = dropColor(d);
-
-    const mediaLabel = d.mediaType === "photo" ? "PHOTO SNAP" : d.mediaType === "video" ? "VIDEO SNAP" : d.mediaType === "voice" ? "VOICE DROP" : "TEXT DROP";
-    $("pinTypeBadge").textContent = d.unlockAt ? `CAPSULE · ${mediaLabel}` : d.mystery ? `MYSTERY · ${mediaLabel}` : d.isPublic ? `PUBLIC · ${mediaLabel}` : `FRIEND · ${mediaLabel}`;
-    $("pinTypeBadge").style.color = color;
-    $("pinTypeBadge").style.borderColor = color;
-    $("pinMeta").textContent = `FIELD SIGNAL · ${new Date(d.createdAt).toLocaleString()}`;
-    $("pinTitle").innerHTML = d.mystery ? "UNKNOWN <em>SIGNAL.</em>" : d.unlockAt ? "A MESSAGE <em>FROM TIME.</em>" : "A SECRET <em>WAITS.</em>";
-    $("pinMiniOrb").style.color = color;
-    $("pinMiniOrb").style.borderColor = color;
-
-    $("lockedMessage").classList.toggle("hidden", !locked);
-    $("unlockedReady").classList.toggle("hidden", locked);
-
-    if (timeLocked) {
-      $("distanceText").textContent = `TIME LOCK ACTIVE · ${timeLeft(d.unlockAt)} REMAINING`;
-    } else if (outOfRange) {
-      $("distanceText").textContent = `${fmtDistance(dist)} away — move within ${GEOFENCE_METERS}m to unlock.`;
-    }
-    $("readySubtitle").textContent = d.unlocked
-      ? "Already claimed — open AR to view this drop again."
-      : `Within ${GEOFENCE_METERS}m! Open AR camera to decrypt & reveal.`;
-    $("distanceProgress").style.width = `${Math.max(4, Math.min(100, 100 - ((dist - GEOFENCE_METERS) / 45) * 100))}%`;
-    $("pinExpiry").textContent = d.expiresAt ? `EXPIRES IN ${timeLeft(d.expiresAt)}` : "NO EXPIRY";
-  }
-
-  function refreshActivePin() {
-    if (activeDrop && !$("pinModal").classList.contains("hidden")) updatePinCard();
-  }
-
-  // =========================================================================
-  // FRIENDS & ?add=TAG INVITE LINK
+  // PERSISTENT FRIENDS & INVITE LINK (?add=TAG)
   // =========================================================================
   function friendMarkup(f, checkbox = false) {
     return `<div class="${checkbox ? "recipient-row" : "friend-row"}">
       <span class="friend-avatar" style="background:${escapeHTML(f.color)}">${escapeHTML((f.name || "F")[0].toUpperCase())}</span>
       <div class="friend-info"><b>${escapeHTML(f.name)}</b><small>${escapeHTML(f.tag)}</small></div>
-      ${checkbox ? `<input type="checkbox" class="recipient-check" value="${escapeHTML(f.tag)}" aria-label="Select ${escapeHTML(f.name)}">` : `<span class="friend-state">${f.online ? "● ONLINE" : "○ LINKED"}</span>`}
+      ${checkbox ? `<input type="checkbox" class="recipient-check" value="${escapeHTML(f.tag)}" checked aria-label="Select ${escapeHTML(f.name)}">` : `<span class="friend-state">● LINKED</span>`}
     </div>`;
   }
 
@@ -989,7 +943,7 @@
     $("friendCount").textContent = `${String(state.friends.length).padStart(2, "0")} CONNECTED`;
     $("recipientList").innerHTML = state.friends.length
       ? state.friends.map((f) => friendMarkup(f, true)).join("")
-      : '<p class="fine-print" style="padding:8px 0;">NO FRIENDS YET — TOGGLE PUBLIC TURF BELOW OR ADD FRIENDS FIRST.</p>';
+      : '<p class="fine-print" style="padding:8px 0;">ADD A FRIEND IN CREW OR TOGGLE PUBLIC TURF BELOW.</p>';
   }
 
   async function addFriendByTag(rawInput, { fromInvite = false } = {}) {
@@ -1002,31 +956,26 @@
       if (!fromInvite) toast("THAT'S YOUR OWN TAG", "error");
       return;
     }
-    const exists = state.friends.some((f) => f.tag.toLowerCase() === tag.toLowerCase());
-    if (exists) {
+    if (state.friends.some((f) => f.tag.toLowerCase() === tag.toLowerCase())) {
       if (!fromInvite) toast("ALREADY IN YOUR CREW");
       return;
     }
 
-    let resolved = isLiveSupabase()
-      ? null
-      : (demoFriends.find((f) => f.tag.toLowerCase() === tag.toLowerCase()) || null);
-
+    let resolved = null;
     if (isLiveSupabase() && state.user) {
       try {
-        const { data: userMatch } = await sb
-          .from("users")
-          .select("tag, display_name, avatar_color")
-          .ilike("tag", tag)
-          .maybeSingle();
-
+        const { data: userMatch } = await sb.from("users").select("tag, display_name, avatar_color").ilike("tag", tag).maybeSingle();
         const targetTag = userMatch?.tag || tag;
         if (userMatch) {
           resolved = { id: `sb_${targetTag}`, name: userMatch.display_name, tag: targetTag, color: userMatch.avatar_color || "#00f5d4", online: true };
         }
         await sb.from("friends").upsert({ user_tag: state.user.tag, friend_tag: targetTag }, { onConflict: "user_tag,friend_tag" });
+        // Mutual link when opened from an invite link so both friends stay connected
+        if (fromInvite) {
+          await sb.from("friends").upsert({ user_tag: targetTag, friend_tag: state.user.tag }, { onConflict: "user_tag,friend_tag" });
+        }
       } catch (err) {
-        console.warn("Supabase friend add warning:", err);
+        console.warn("Friend link warning:", err);
       }
     }
 
@@ -1034,31 +983,26 @@
       id: `f_${tagBase(tag)}_${Date.now()}`,
       name: tag.replace(/^@/, "").split("#")[0].slice(0, 18) || "Player",
       tag,
-      color: "#9b5de5",
-      online: false
+      color: "#00f5d4",
+      online: true
     };
-
     Store.update((d) => { d.friends.push(friendObj); });
     state = Store.get();
     renderFriends();
     $("friendSearch").value = "";
-    toast(`${friendObj.name.toUpperCase()} ADDED TO YOUR CREW`);
+    toast(`${friendObj.name.toUpperCase()} LINKED TO YOUR CREW`);
   }
 
   function handleInviteParam() {
     const tag = new URLSearchParams(location.search).get("add");
     if (!tag) return;
-    // Clean URL immediately so reloads don't re-trigger
     try { history.replaceState({}, "", location.pathname); } catch { /* ignore */ }
-    if (!state.user) {
-      pendingInviteTag = tag;
-      return;
-    }
+    if (!state.user) { pendingInviteTag = tag; return; }
     setTimeout(() => addFriendByTag(tag, { fromInvite: true }), 450);
   }
 
   // =========================================================================
-  // CREATE DROP SHEET & SNAPCHAT-STYLE MEDIA CAPTURE / COMPRESSION
+  // REAL-WORLD CAMERA-ANCHORED DROP CREATION (NO MAP-TAP DROPPING)
   // =========================================================================
   function stopStream(stream) {
     if (!stream) return;
@@ -1079,6 +1023,11 @@
 
   function openCreate() {
     if (!state.user) { showOnboarding(); return; }
+    if (!currentPosition) {
+      toast("WAITING FOR REAL GPS LOCK TO ANCHOR DROP", "error");
+      startLocation();
+      return;
+    }
     resetCreateForm();
     openModal("createSheet");
   }
@@ -1087,8 +1036,6 @@
     stopAllCreateStreams();
     selectedType = "text";
     selectedExpiry = "2h";
-
-    // Clear media blobs & URLs
     voiceBlob = null; if (voicePreviewUrl) { URL.revokeObjectURL(voicePreviewUrl); voicePreviewUrl = null; }
     photoBlob = null; if (photoPreviewUrl) { URL.revokeObjectURL(photoPreviewUrl); photoPreviewUrl = null; }
     videoBlob = null; if (videoPreviewUrl) { URL.revokeObjectURL(videoPreviewUrl); videoPreviewUrl = null; }
@@ -1105,7 +1052,10 @@
     $("videoUploadInput").value = "";
     $("mysteryToggle").checked = false;
     $("mysteryClue").value = "";
-    $("publicToggle").checked = false;
+    $("publicToggle").checked = state.friends.length === 0;
+    $("createGpsReadout").textContent = currentPosition
+      ? `${currentPosition.lat.toFixed(5)}, ${currentPosition.lng.toFixed(5)} · ±${gpsAccuracy || 5}M`
+      : "LOCATING REAL GPS...";
 
     $("createStepOne").classList.remove("hidden");
     $("createStepTwo").classList.add("hidden");
@@ -1113,8 +1063,8 @@
     $("stepDot2").classList.remove("active");
 
     $("textContentGroup").classList.remove("hidden");
-    $("voiceContentGroup").classList.add("hidden");
     $("photoContentGroup").classList.add("hidden");
+    $("voiceContentGroup").classList.add("hidden");
     $("videoContentGroup").classList.add("hidden");
     $("clueGroup").classList.add("hidden");
     $("capsuleDateGroup").classList.add("hidden");
@@ -1130,12 +1080,11 @@
     selectedType = type;
     document.querySelectorAll(".type-card").forEach((b) => b.classList.toggle("selected", b.dataset.type === type));
     $("textContentGroup").classList.toggle("hidden", type !== "text");
-    $("voiceContentGroup").classList.toggle("hidden", type !== "voice");
     $("photoContentGroup").classList.toggle("hidden", type !== "photo");
+    $("voiceContentGroup").classList.toggle("hidden", type !== "voice");
     $("videoContentGroup").classList.toggle("hidden", type !== "video");
   }
 
-  // --- VOICE RECORDER (up to 15s) ---
   function pickSupportedMime(candidates) {
     if (!window.MediaRecorder?.isTypeSupported) return "";
     return candidates.find((m) => MediaRecorder.isTypeSupported(m)) || "";
@@ -1155,7 +1104,7 @@
 
   async function startVoiceRecording() {
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
-      toast("VOICE RECORDING NOT SUPPORTED IN THIS BROWSER", "error");
+      toast("VOICE RECORDING NOT SUPPORTED", "error");
       return;
     }
     try {
@@ -1165,8 +1114,7 @@
       audioChunks = [];
       voiceRecorder.ondataavailable = (e) => { if (e.data?.size) audioChunks.push(e.data); };
       voiceRecorder.onstop = () => {
-        const finalType = voiceRecorder?.mimeType || mime || "audio/webm";
-        voiceBlob = new Blob(audioChunks, { type: finalType });
+        voiceBlob = new Blob(audioChunks, { type: voiceRecorder?.mimeType || mime || "audio/webm" });
         if (voicePreviewUrl) URL.revokeObjectURL(voicePreviewUrl);
         voicePreviewUrl = URL.createObjectURL(voiceBlob);
         $("voicePreview").src = voicePreviewUrl;
@@ -1189,29 +1137,19 @@
         $("recordTime").innerHTML = `00:${String(voiceSeconds).padStart(2, "0")} <small>/ 00:15</small>`;
         if (voiceSeconds >= VOICE_MAX_SECONDS) stopVoiceRecording();
       }, 1000);
-    } catch (err) {
-      toast(
-        err?.name === "NotAllowedError"
-          ? "MICROPHONE PERMISSION DENIED"
-          : !window.isSecureContext
-            ? "MIC REQUIRES HTTPS CONNECTION"
-            : "MICROPHONE UNAVAILABLE",
-        "error"
-      );
+    } catch {
+      toast("MICROPHONE PERMISSION DENIED OR UNAVAILABLE", "error");
     }
   }
 
   function stopVoiceRecording() {
     if (voiceTimer) { clearInterval(voiceTimer); voiceTimer = null; }
-    if (voiceRecorder && voiceRecorder.state !== "inactive") {
-      try { voiceRecorder.stop(); } catch { /* ignore */ }
-    }
+    if (voiceRecorder && voiceRecorder.state !== "inactive") { try { voiceRecorder.stop(); } catch {} }
     $("voiceOrb").classList.remove("recording");
     $("waveform").classList.remove("active");
     $("stopRecordButton").classList.add("hidden");
   }
 
-  // --- PHOTO SNAP (Camera or Gallery + Canvas < 500 KB Compression) ---
   function resetPhotoUI() {
     stopStream(photoStream); photoStream = null;
     $("photoCamVideo").srcObject = null;
@@ -1223,9 +1161,10 @@
 
   async function openPhotoCamera() {
     if (!navigator.mediaDevices?.getUserMedia) {
-      toast("CAMERA UNAVAILABLE · USE GALLERY UPLOAD INSTEAD", "error");
+      toast("CAMERA UNAVAILABLE · USE GALLERY UPLOAD", "error");
       return;
     }
+    pauseMainCamera(); // Free rear camera hardware on Android before opening capture stream
     stopStream(photoStream);
     try {
       photoStream = await navigator.mediaDevices.getUserMedia({
@@ -1237,25 +1176,18 @@
       $("photoPicker").classList.add("hidden");
       $("photoPreviewStage").classList.add("hidden");
       $("photoCamStage").classList.remove("hidden");
-    } catch (err) {
-      toast(
-        err?.name === "NotAllowedError"
-          ? "CAMERA PERMISSION DENIED · TRY GALLERY UPLOAD"
-          : "NO CAMERA FOUND · TRY GALLERY UPLOAD",
-        "error"
-      );
+    } catch {
+      toast("CAMERA UNAVAILABLE · TRY GALLERY UPLOAD", "error");
+      startMainCamera();
     }
   }
 
   async function compressCanvasToUnder500KB(drawFn, srcW, srcH) {
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d");
-    const maxDim = 1280;
-    let scale = Math.min(1, maxDim / Math.max(srcW || 1, srcH || 1));
+    let scale = Math.min(1, 1280 / Math.max(srcW || 1, srcH || 1));
+    const toBlobPromise = (mime, q) => new Promise((res) => canvas.toBlob((b) => res(b), mime, q));
 
-    const toBlobPromise = (mime, quality) => new Promise((res) => canvas.toBlob((b) => res(b), mime, quality));
-
-    // Detect real WebP support (some Safari versions silently output PNG for image/webp)
     canvas.width = 2; canvas.height = 2;
     const probe = await toBlobPromise("image/webp", 0.8);
     const preferredMime = probe && probe.type === "image/webp" ? "image/webp" : "image/jpeg";
@@ -1263,42 +1195,33 @@
     for (let pass = 0; pass < 4; pass++) {
       const w = Math.max(160, Math.round(srcW * scale));
       const h = Math.max(160, Math.round(srcH * scale));
-      canvas.width = w;
-      canvas.height = h;
+      canvas.width = w; canvas.height = h;
       ctx.clearRect(0, 0, w, h);
       drawFn(ctx, w, h);
-
       for (const q of [0.84, 0.72, 0.58, 0.44, 0.32]) {
         const blob = await toBlobPromise(preferredMime, q);
         if (blob && blob.size <= PHOTO_MAX_BYTES) return blob;
       }
       scale *= 0.72;
     }
-    // Last-resort guaranteed small JPEG
     return await toBlobPromise("image/jpeg", 0.28);
   }
 
   async function capturePhotoFromCamera() {
     const vid = $("photoCamVideo");
-    const w = vid.videoWidth || 960;
-    const h = vid.videoHeight || 720;
-    try {
-      const blob = await compressCanvasToUnder500KB((ctx, cw, ch) => {
-        ctx.drawImage(vid, 0, 0, cw, ch);
-      }, w, h);
-      if (!blob) { toast("FAILED TO CAPTURE PHOTO", "error"); return; }
-      stopStream(photoStream); photoStream = null;
-      vid.srcObject = null;
-      setPhotoResult(blob);
-    } catch {
-      toast("PHOTO COMPRESSION FAILED", "error");
-    }
+    const blob = await compressCanvasToUnder500KB((ctx, cw, ch) => {
+      ctx.drawImage(vid, 0, 0, cw, ch);
+    }, vid.videoWidth || 960, vid.videoHeight || 720);
+    if (!blob) { toast("FAILED TO CAPTURE PHOTO", "error"); return; }
+    stopStream(photoStream); photoStream = null;
+    vid.srcObject = null;
+    setPhotoResult(blob);
+    startMainCamera();
   }
 
   async function handlePhotoUpload(file) {
-    if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      toast("PLEASE SELECT AN IMAGE FILE", "error");
+    if (!file || !file.type.startsWith("image/")) {
+      if (file) toast("PLEASE SELECT AN IMAGE FILE", "error");
       return;
     }
     const tempUrl = URL.createObjectURL(file);
@@ -1312,10 +1235,9 @@
       const blob = await compressCanvasToUnder500KB((ctx, cw, ch) => {
         ctx.drawImage(img, 0, 0, cw, ch);
       }, img.naturalWidth || img.width, img.naturalHeight || img.height);
-      if (!blob) { toast("COULD NOT PROCESS IMAGE", "error"); return; }
-      setPhotoResult(blob);
+      if (blob) setPhotoResult(blob);
     } catch {
-      toast("INVALID OR UNSUPPORTED IMAGE FILE", "error");
+      toast("COULD NOT PROCESS IMAGE", "error");
     } finally {
       URL.revokeObjectURL(tempUrl);
     }
@@ -1326,14 +1248,12 @@
     if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
     photoPreviewUrl = URL.createObjectURL(blob);
     $("photoPreviewImg").src = photoPreviewUrl;
-    const extLabel = (blob.type.split("/")[1] || "jpg").toUpperCase();
-    $("photoSizeBadge").textContent = `${fmtBytes(blob.size)} · ${extLabel}`;
+    $("photoSizeBadge").textContent = `${fmtBytes(blob.size)} · ${(blob.type.split("/")[1] || "jpg").toUpperCase()}`;
     $("photoPicker").classList.add("hidden");
     $("photoCamStage").classList.add("hidden");
     $("photoPreviewStage").classList.remove("hidden");
   }
 
-  // --- VIDEO SNAP (Camera up to 10s OR Gallery <= 10s / 5MB) ---
   function resetVideoUI() {
     if (videoTimer) { clearInterval(videoTimer); videoTimer = null; }
     stopStream(videoStream); videoStream = null;
@@ -1353,6 +1273,7 @@
       toast("VIDEO RECORDING NOT SUPPORTED · USE GALLERY UPLOAD", "error");
       return;
     }
+    pauseMainCamera(); // Free rear camera hardware on Android before opening video capture
     stopStream(videoStream);
     try {
       try {
@@ -1361,12 +1282,10 @@
           audio: true
         });
       } catch {
-        // Retry video-only if mic permission is blocked
         videoStream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: { ideal: videoFacing }, width: { ideal: 720 }, height: { ideal: 1280 } },
           audio: false
         });
-        toast("MIC BLOCKED · RECORDING VIDEO WITHOUT AUDIO");
       }
       $("videoCamVideo").srcObject = videoStream;
       await $("videoCamVideo").play().catch(() => {});
@@ -1374,56 +1293,39 @@
       $("videoPreviewStage").classList.add("hidden");
       $("videoCamStage").classList.remove("hidden");
       $("videoRecTimer").textContent = "00:00 / 00:10";
-    } catch (err) {
-      toast(
-        err?.name === "NotAllowedError"
-          ? "CAMERA PERMISSION DENIED · TRY GALLERY UPLOAD"
-          : "NO CAMERA FOUND · TRY GALLERY UPLOAD",
-        "error"
-      );
+    } catch {
+      toast("CAMERA UNAVAILABLE · TRY GALLERY UPLOAD", "error");
+      startMainCamera();
     }
   }
 
   function toggleVideoRecord() {
-    if (videoRecorder && videoRecorder.state === "recording") {
-      stopVideoRecord();
-      return;
-    }
+    if (videoRecorder && videoRecorder.state === "recording") { stopVideoRecord(); return; }
     if (!videoStream) return;
-    const mime = pickSupportedMime([
-      "video/mp4",
-      "video/webm;codecs=vp9,opus",
-      "video/webm;codecs=vp8,opus",
-      "video/webm"
-    ]);
+    const mime = pickSupportedMime(["video/mp4", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"]);
     try {
-      const opts = mime
-        ? { mimeType: mime, videoBitsPerSecond: 1800000 }
-        : { videoBitsPerSecond: 1800000 };
-      videoRecorder = new MediaRecorder(videoStream, opts);
+      videoRecorder = new MediaRecorder(videoStream, mime ? { mimeType: mime, videoBitsPerSecond: 1800000 } : { videoBitsPerSecond: 1800000 });
     } catch {
       videoRecorder = new MediaRecorder(videoStream);
     }
     videoChunks = [];
     videoRecorder.ondataavailable = (e) => { if (e.data?.size) videoChunks.push(e.data); };
     videoRecorder.onstop = () => {
-      const finalMime = videoRecorder?.mimeType || mime || "video/webm";
-      const blob = new Blob(videoChunks, { type: finalMime });
+      const blob = new Blob(videoChunks, { type: videoRecorder?.mimeType || mime || "video/webm" });
       stopStream(videoStream); videoStream = null;
       $("videoCamVideo").srcObject = null;
+      startMainCamera();
       if (blob.size > VIDEO_MAX_BYTES) {
-        toast(`VIDEO IS ${fmtBytes(blob.size)} (MAX 5 MB) · RECORD A SHORTER CLIP`, "error");
+        toast(`VIDEO IS ${fmtBytes(blob.size)} (MAX 5 MB)`, "error");
         resetVideoUI();
         return;
       }
       setVideoResult(blob, videoSeconds || 1);
     };
-
     videoRecorder.start(250);
     videoSeconds = 0;
     $("videoRecToggleBtn").classList.add("recording");
     $("videoRecTimer").classList.add("recording");
-    $("videoRecTimer").textContent = "00:00 / 00:10";
     videoTimer = setInterval(() => {
       videoSeconds++;
       $("videoRecTimer").textContent = `00:${String(videoSeconds).padStart(2, "0")} / 00:10`;
@@ -1435,15 +1337,12 @@
     if (videoTimer) { clearInterval(videoTimer); videoTimer = null; }
     $("videoRecToggleBtn").classList.remove("recording");
     $("videoRecTimer").classList.remove("recording");
-    if (videoRecorder && videoRecorder.state === "recording") {
-      try { videoRecorder.stop(); } catch { /* ignore */ }
-    }
+    if (videoRecorder && videoRecorder.state === "recording") { try { videoRecorder.stop(); } catch {} }
   }
 
   async function handleVideoUpload(file) {
-    if (!file) return;
-    if (!file.type.startsWith("video/")) {
-      toast("PLEASE SELECT A VIDEO FILE", "error");
+    if (!file || !file.type.startsWith("video/")) {
+      if (file) toast("PLEASE SELECT A VIDEO FILE", "error");
       return;
     }
     if (file.size > VIDEO_MAX_BYTES) {
@@ -1456,7 +1355,7 @@
         const v = document.createElement("video");
         v.preload = "metadata";
         v.onloadedmetadata = () => resolve(v.duration);
-        v.onerror = () => reject(new Error("Unsupported video"));
+        v.onerror = reject;
         v.src = probeUrl;
       });
       if (Number.isFinite(duration) && duration > VIDEO_MAX_SECONDS + 0.6) {
@@ -1472,38 +1371,42 @@
   }
 
   function setVideoResult(blob, sec) {
-    videoBlob = blob;
-    videoDurationSec = sec || 0;
+    videoBlob = blob; videoDurationSec = sec || 0;
     if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
     videoPreviewUrl = URL.createObjectURL(blob);
     const player = $("videoPreviewPlayer");
-    player.src = videoPreviewUrl;
-    player.muted = true;
-    player.play().catch(() => {});
+    player.src = videoPreviewUrl; player.muted = true; player.play().catch(() => {});
     $("videoSizeBadge").textContent = `${fmtBytes(blob.size)}${videoDurationSec ? ` · ${videoDurationSec}s` : ""}`;
     $("videoPicker").classList.add("hidden");
     $("videoCamStage").classList.add("hidden");
     $("videoPreviewStage").classList.remove("hidden");
   }
 
-  // --- STEP 2 & DROP CREATION ---
   function toRecipients() {
-    if (selectedType === "text" && !$("dropText").value.trim()) { toast("WRITE A MESSAGE BEFORE DROPPING", "error"); return; }
+    if (!currentPosition) { toast("REAL GPS FIX REQUIRED BEFORE DROPPING", "error"); return; }
+    if (selectedType === "text" && !$("dropText").value.trim()) { toast("WRITE A MESSAGE FIRST", "error"); return; }
+    if (selectedType === "photo" && !photoBlob) { toast("TAKE OR UPLOAD A PHOTO FIRST", "error"); return; }
     if (selectedType === "voice" && !voiceBlob) { toast("RECORD A VOICE NOTE FIRST", "error"); return; }
-    if (selectedType === "photo" && !photoBlob) { toast("SNAP OR UPLOAD A PHOTO FIRST", "error"); return; }
     if (selectedType === "video" && !videoBlob) { toast("RECORD OR UPLOAD A VIDEO FIRST", "error"); return; }
     if (selectedExpiry === "capsule") {
       const date = new Date($("capsuleDate").value).getTime();
       if (!date || date < Date.now() + 60000) { toast("CHOOSE A FUTURE UNLOCK DATE", "error"); return; }
     }
     stopAllCreateStreams();
+    startMainCamera();
     $("createStepOne").classList.add("hidden");
     $("createStepTwo").classList.remove("hidden");
     $("stepDot1").classList.remove("active");
     $("stepDot2").classList.add("active");
-    $("dropLocationText").textContent = `${position().lat.toFixed(5)}, ${position().lng.toFixed(5)} · 30M RADIUS`;
+    $("dropLocationText").textContent = `${currentPosition.lat.toFixed(5)}, ${currentPosition.lng.toFixed(5)} · 5M UNLOCK ZONE`;
     renderFriends();
-    $("sendSummary").textContent = "0 FRIENDS SELECTED";
+    updateSendSummary();
+  }
+
+  function updateSendSummary() {
+    const count = document.querySelectorAll(".recipient-check:checked").length;
+    const pub = $("publicToggle").checked;
+    $("sendSummary").textContent = `${count} FRIEND${count === 1 ? "" : "S"} NOTIFIED${pub ? " · + PUBLIC TURF" : ""}`;
   }
 
   function mimeToExt(mime, fallback) {
@@ -1512,22 +1415,26 @@
       "audio/webm": "webm", "audio/mp4": "m4a", "audio/ogg": "ogg", "audio/mpeg": "mp3", "audio/wav": "wav",
       "video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov"
     };
-    const base = String(mime || "").split(";")[0].trim().toLowerCase();
-    return mapExt[base] || fallback;
+    return mapExt[String(mime || "").split(";")[0].trim().toLowerCase()] || fallback;
   }
 
   async function createDrop() {
+    if (!currentPosition) { toast("REAL GPS FIX REQUIRED TO DEPLOY", "error"); return; }
     const selectedTags = [...document.querySelectorAll(".recipient-check:checked")].map((el) => el.value);
     const isPublic = $("publicToggle").checked;
     if (!selectedTags.length && !isPublic) {
-      toast("CHOOSE AT LEAST ONE FRIEND OR PUBLIC TURF", "error");
+      toast("SELECT A FRIEND OR ENABLE PUBLIC TURF", "error");
+      return;
+    }
+    if (!isLiveSupabase()) {
+      toast("SUPABASE CLIENT NOT INITIALIZED", "error");
       return;
     }
 
     const btn = $("dropHereButton");
     btn.disabled = true;
     const origHTML = btn.innerHTML;
-    btn.textContent = "DEPLOYING SIGNAL...";
+    btn.textContent = "ANCHORING IN REAL SPACE...";
 
     try {
       const now = Date.now();
@@ -1537,7 +1444,6 @@
         : selectedExpiry === "24h"
           ? now + 86400000
           : Math.max(now + 30 * 86400000, (unlockAt || now) + 7 * 86400000);
-      const pos = position();
       const mystery = $("mysteryToggle").checked;
       const clue = $("mysteryClue").value.trim();
       const textContent = selectedType === "text" ? $("dropText").value.trim() : "";
@@ -1545,92 +1451,54 @@
       const activeBlob = selectedType === "voice" ? voiceBlob : selectedType === "photo" ? photoBlob : selectedType === "video" ? videoBlob : null;
 
       let uploadedMediaUrl = "";
-
-      if (isLiveSupabase()) {
-        if (activeBlob) {
-          const ext = mimeToExt(activeBlob.type, selectedType === "photo" ? "webp" : selectedType === "video" ? "webm" : "webm");
-          const safeFolder = tagBase(state.user.tag);
-          const filePath = `${selectedType}/${safeFolder}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
-          const { error: upErr } = await sb.storage
-            .from(MEDIA_BUCKET)
-            .upload(filePath, activeBlob, { contentType: activeBlob.type.split(";")[0] || "application/octet-stream", upsert: false });
-
-          if (upErr) {
-            toast(`MEDIA UPLOAD FAILED: ${upErr.message}`, "error");
-            return;
-          }
-          const { data: pubData } = sb.storage.from(MEDIA_BUCKET).getPublicUrl(filePath);
-          uploadedMediaUrl = pubData?.publicUrl || "";
-        }
-
-        const insertPayload = {
-          sender_tag: state.user.tag,
-          sender_name: state.user.name,
-          sender_color: state.user.color,
-          media_type: selectedType,
-          media_url: uploadedMediaUrl || null,
-          caption: caption || null,
-          text_content: textContent || null,
-          is_anonymous: mystery,
-          clue: clue || null,
-          expiry_at: new Date(expiryMs).toISOString(),
-          unlock_date: unlockAt ? new Date(unlockAt).toISOString() : null,
-          lat: pos.lat,
-          lng: pos.lng,
-          is_public: isPublic,
-          recipient_tags: selectedTags
-        };
-
-        const { data: inserted, error: insErr } = await sb.from("drops").insert(insertPayload).select().single();
-        if (insErr) {
-          toast(`DROP FAILED: ${insErr.message}`, "error");
-          return;
-        }
-        const normalized = normalizeSupabaseDrop(inserted);
-        normalized.content = textContent;
-        normalized.mediaUrl = uploadedMediaUrl;
-        normalized.caption = caption;
-        Store.update((d) => {
-          if (!d.drops.some((x) => x.id === normalized.id)) d.drops.unshift(normalized);
-        });
-      } else {
-        // Local Sandbox fallback (persists media blobs in IndexedDB + Map)
-        const dropId = uid();
-        if (activeBlob) await LocalMediaDB.put(dropId, activeBlob);
-        const drop = {
-          id: dropId,
-          mediaType: selectedType,
-          title: unlockAt ? "TIME CAPSULE" : `${selectedType.toUpperCase()} DROP`,
-          content: textContent,
-          mediaUrl: activeBlob ? `local:${dropId}` : "",
-          caption,
-          lat: pos.lat,
-          lng: pos.lng,
-          createdAt: now,
-          expiresAt: expiryMs,
-          unlockAt,
-          recipientTags: selectedTags,
-          isPublic,
-          mystery,
-          clue,
-          senderName: state.user.name,
-          senderTag: state.user.tag,
-          senderColor: state.user.color,
-          unlocked: false,
-          owner: true
-        };
-        Store.update((d) => { d.drops.unshift(drop); });
+      if (activeBlob) {
+        const ext = mimeToExt(activeBlob.type, selectedType === "photo" ? "webp" : selectedType === "video" ? "webm" : "webm");
+        const filePath = `${selectedType}/${tagBase(state.user.tag)}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
+        const { error: upErr } = await sb.storage
+          .from(MEDIA_BUCKET)
+          .upload(filePath, activeBlob, { contentType: activeBlob.type.split(";")[0] || "application/octet-stream", upsert: false });
+        if (upErr) { toast(`UPLOAD FAILED: ${upErr.message}`, "error"); return; }
+        uploadedMediaUrl = sb.storage.from(MEDIA_BUCKET).getPublicUrl(filePath)?.data?.publicUrl || "";
       }
 
+      const { data: inserted, error: insErr } = await sb.from("drops").insert({
+        sender_tag: state.user.tag,
+        sender_name: state.user.name,
+        sender_color: state.user.color,
+        media_type: selectedType,
+        media_url: uploadedMediaUrl || null,
+        caption: caption || null,
+        text_content: textContent || null,
+        is_anonymous: mystery,
+        clue: clue || null,
+        expiry_at: new Date(expiryMs).toISOString(),
+        unlock_date: unlockAt ? new Date(unlockAt).toISOString() : null,
+        lat: currentPosition.lat,
+        lng: currentPosition.lng,
+        is_public: isPublic,
+        recipient_tags: selectedTags
+      }).select().single();
+
+      if (insErr) { toast(`DROP FAILED: ${insErr.message}`, "error"); return; }
+
+      const normalized = normalizeSupabaseDrop(inserted);
+      normalized.content = textContent;
+      normalized.mediaUrl = uploadedMediaUrl;
+      normalized.caption = caption;
+      Store.update((d) => {
+        if (!d.drops.some((x) => x.id === normalized.id)) d.drops.unshift(normalized);
+      });
       state = Store.get();
+      activeDrop = normalized;
       closeModal("createSheet");
-      renderDrops();
+      renderMiniDrops();
+      updateMinimap();
+      updateARHuntHUD();
       syncIdentity();
-      toast(`DROP DEPLOYED · ${GEOFENCE_METERS}M GEOFENCE ACTIVE`);
-      if (map) map.setView([pos.lat, pos.lng], 18, { animate: true });
+      toast(selectedTags.length ? "DROP PLACED · CREW NOTIFIED IN REALTIME" : "DROP PLACED IN REAL SPACE");
     } catch (err) {
       console.error("createDrop error:", err);
-      toast("FAILED TO DEPLOY DROP", "error");
+      toast("FAILED TO PLACE DROP", "error");
     } finally {
       btn.disabled = false;
       btn.innerHTML = origHTML;
@@ -1638,205 +1506,8 @@
   }
 
   // =========================================================================
-  // AR SEEK / HUNT MODE & UNLOCK REVEALS (4–5m Proximity + Text/Voice/Photo/Video)
+  // UNLOCKING (<= 5M HAVERSINE + SUPABASE RPC) & REVEAL WHO DROPPED IT
   // =========================================================================
-  function openNearestHunt() {
-    if (!state.user) { showOnboarding(); return; }
-    const target = getHuntTarget();
-    if (!target) {
-      toast("NO ACTIVE SIGNALS NEARBY TO HUNT", "error");
-      return;
-    }
-    activeDrop = target;
-    openAR();
-  }
-
-  function cycleHuntTarget() {
-    const list = visibleDrops();
-    if (!list.length) return;
-    const pos = position();
-    const sorted = [...list].sort((a, b) => distanceMeters(pos, a) - distanceMeters(pos, b));
-    const idx = sorted.findIndex((d) => d.id === activeDrop?.id);
-    activeDrop = sorted[(idx + 1) % sorted.length];
-    wasInRangeInAR = false;
-    renderMiniDrops();
-    updateMinimap();
-    updateARHuntHUD();
-    toast(`LOCKED ONTO ${activeDrop.mediaType.toUpperCase()} SIGNAL`);
-  }
-
-  function updateARHuntHUD() {
-    const d = getHuntTarget();
-    if (!d) {
-      $("arStatusBadge").textContent = "NO SIGNAL";
-      $("arStatusBadge").classList.remove("ready");
-      $("arStatus").textContent = "NO ACTIVE DROPS IN FIELD";
-      $("arDistanceReadout").textContent = "--m";
-      $("arBearingLabel").textContent = "WAIT FOR NEW DROPS";
-      return;
-    }
-    activeDrop = d;
-    const pos = position();
-    const dist = distanceMeters(pos, { lat: d.lat, lng: d.lng });
-    const timeLocked = Boolean(d.unlockAt && d.unlockAt > Date.now());
-    const inRange = dist <= GEOFENCE_METERS && !timeLocked;
-
-    const typeLabel = d.unlockAt
-      ? `CAPSULE · ${d.mediaType.toUpperCase()}`
-      : d.mediaType === "photo" ? "PHOTO DROP" : d.mediaType === "video" ? "VIDEO DROP" : d.mediaType === "voice" ? "VOICE DROP" : "TEXT DROP";
-    $("arTargetTypePill").textContent = typeLabel;
-    $("arNextTargetBtn").classList.toggle("hidden", visibleDrops().length <= 1);
-    $("arDemoStepBtn").classList.toggle("hidden", !state.demoMode);
-
-    const targetBearing = bearingDegrees(pos, { lat: d.lat, lng: d.lng });
-    const effectiveHeading = (userHeadingDeg + arTouchYawOffset + 360) % 360;
-    const rel = angleDelta(targetBearing, effectiveHeading);
-    const aligned = Math.abs(rel) <= 22;
-
-    // Spatial horizontal/vertical positioning across the live camera stream
-    const maxShiftX = Math.min(148, window.innerWidth * 0.39);
-    const clampedRel = Math.max(-38, Math.min(38, rel));
-    const shiftX = (clampedRel / 38) * maxShiftX;
-    const effectivePitch = Math.max(15, Math.min(115, arPitchDeg + arTouchPitchOffset));
-    const shiftY = Math.max(-96, Math.min(96, (65 - effectivePitch) * 2.1));
-
-    const spatialEl = $("arSpatialTarget");
-    if (spatialEl) {
-      spatialEl.style.transform = `translate(calc(-50% + ${shiftX.toFixed(1)}px), calc(-50% + ${shiftY.toFixed(1)}px))`;
-      spatialEl.classList.toggle("unlocked", inRange);
-    }
-    $("arOrbTypeTag").textContent = `${dropIconGlyph(d)} ${dropTypeShort(d)}`;
-    $("arOrbDistTag").textContent = inRange ? `≤ ${GEOFENCE_METERS}M · TAP` : `${fmtDistance(dist)} away`;
-
-    const edgeHint = $("arEdgeHint");
-    if (edgeHint) {
-      if (Math.abs(rel) > 36) {
-        edgeHint.classList.remove("hidden", "left", "right");
-        edgeHint.classList.add(rel > 0 ? "right" : "left");
-        edgeHint.textContent = rel > 0 ? `${Math.round(rel)}° ▶` : `◀ ${Math.round(-rel)}°`;
-      } else {
-        edgeHint.classList.add("hidden");
-      }
-    }
-
-    $("arBearingArrow").style.transform = `rotate(${rel}deg)`;
-    $("arBearingRing").classList.toggle("aligned", aligned || inRange);
-    $("arCrosshair").classList.toggle("aligned", aligned || inRange);
-    $("arAlignBadge").classList.toggle("aligned", aligned || inRange);
-    $("arAlignBadge").textContent = inRange ? "PROXIMITY LOCK" : aligned ? "SIGNAL ALIGNED" : rel > 0 ? "TURN RIGHT" : "TURN LEFT";
-
-    $("arDistanceReadout").textContent = dist < 10 ? `${dist.toFixed(1)}m` : `${Math.round(dist)}m`;
-    $("arBearingLabel").textContent = `BEARING ${Math.round(targetBearing)}° ${cardinalDir(targetBearing)} · ${
-      aligned ? "STRAIGHT AHEAD" : Math.abs(rel) > 135 ? "BEHIND YOU" : rel > 0 ? `${Math.round(rel)}° RIGHT` : `${Math.round(-rel)}° LEFT`
-    }`;
-    $("arProxFill").style.width = `${Math.max(4, Math.min(100, 100 - ((dist - GEOFENCE_METERS) / 45) * 100))}%`;
-
-    const orb = $("arOrb");
-    const badge = $("arStatusBadge");
-    if (inRange) {
-      if (!wasInRangeInAR) {
-        wasInRangeInAR = true;
-        navigator.vibrate?.(60);
-      }
-      badge.textContent = `IN RANGE ≤ ${GEOFENCE_METERS}M`;
-      badge.classList.add("ready");
-      $("arStatus").textContent = "SIGNAL LOCKED ON · READY TO REVEAL";
-      orb.classList.remove("locked");
-      orb.classList.add("unlocked");
-      orb.querySelector("span").textContent = "✳";
-      $("arInstructions").innerHTML = `IN RANGE (<b>${dist.toFixed(1)}m</b>) · TAP ORB TO REVEAL`;
-      $("arBottomSub").textContent = "TAP THE ORB TO DECRYPT & REVEAL";
-    } else {
-      wasInRangeInAR = false;
-      badge.classList.remove("ready");
-      orb.classList.add("locked");
-      orb.classList.remove("unlocked");
-      orb.querySelector("span").textContent = "⌑";
-      if (timeLocked) {
-        badge.textContent = "TIME LOCKED";
-        $("arStatus").textContent = `OPENS IN ${timeLeft(d.unlockAt)}`;
-        $("arInstructions").innerHTML = `CAPSULE OPENS IN <b>${timeLeft(d.unlockAt)}</b>`;
-        $("arBottomSub").textContent = "WAIT FOR UNLOCK DATE";
-      } else {
-        badge.textContent = "SEEKING";
-        $("arStatus").textContent = `${fmtDistance(dist)} AWAY — MOVE WITHIN ${GEOFENCE_METERS}M`;
-        $("arInstructions").innerHTML = `<b>${fmtDistance(dist)} away</b> — move within ${GEOFENCE_METERS}m to unlock`;
-        $("arBottomSub").textContent = `LOCKED UNTIL ≤ ${GEOFENCE_METERS}M PROXIMITY`;
-      }
-    }
-  }
-
-  async function openAR() {
-    if (!activeDrop) activeDrop = getHuntTarget();
-    if (!activeDrop) {
-      toast("NO ACTIVE SIGNALS NEARBY", "error");
-      return;
-    }
-    // Request iOS 13+ DeviceOrientation permission synchronously inside user gesture if needed
-    if (typeof window.DeviceOrientationEvent?.requestPermission === "function") {
-      try { await window.DeviceOrientationEvent.requestPermission(); } catch { /* ignore */ }
-    }
-    startCompassTracking();
-
-    arTouchYawOffset = 0;
-    arTouchPitchOffset = 0;
-    wasInRangeInAR = false;
-    collapseMinimap();
-    closeModal("pinModal");
-    $("arScreen").classList.remove("hidden");
-    $("arTopBar").classList.remove("hidden");
-    $("arTargetBar").classList.remove("hidden");
-    $("arBearingRing").classList.remove("hidden");
-    $("arCrosshair").classList.remove("hidden");
-    $("arDistancePanel").classList.remove("hidden");
-    $("arSpatialTarget").classList.remove("hidden");
-    $("arOrb").classList.remove("hidden");
-    $("arInstructions").classList.remove("hidden");
-    $("arBottomBar").classList.remove("hidden");
-    $("revealCard").classList.add("hidden");
-    $("mediaRevealStage").classList.add("hidden");
-    updateMinimapVisibility();
-    renderMiniDrops();
-    updateMinimap();
-    updateARHuntHUD();
-
-    if (navigator.mediaDevices?.getUserMedia) {
-      try {
-        cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
-        $("cameraVideo").srcObject = cameraStream;
-        await $("cameraVideo").play().catch(() => {});
-        $("arScreen").classList.add("camera-on");
-      } catch {
-        $("arScreen").classList.remove("camera-on");
-        toast("CAMERA UNAVAILABLE · USING AR RADAR GRID");
-      }
-    } else {
-      $("arScreen").classList.remove("camera-on");
-    }
-    setupAim();
-  }
-
-  function setupAim() {
-    const orb = $("arOrb"), screen = $("arScreen");
-    let lastPtr = null;
-
-    // Touch/mouse drag across AR viewfinder shifts yaw & pitch for devices without compass/gyro
-    screen.onpointerdown = (e) => {
-      if (e.target.closest("button") && e.target.closest("button") !== orb) return;
-      lastPtr = { x: e.clientX, y: e.clientY };
-    };
-    screen.onpointermove = (e) => {
-      if (!lastPtr) return;
-      const dx = e.clientX - lastPtr.x, dy = e.clientY - lastPtr.y;
-      lastPtr = { x: e.clientX, y: e.clientY };
-      arTouchYawOffset = (arTouchYawOffset + dx * 0.45 + 360) % 360;
-      arTouchPitchOffset = Math.max(-45, Math.min(45, arTouchPitchOffset - dy * 0.25));
-      updateHeadingUI();
-    };
-    screen.onpointerup = () => { lastPtr = null; };
-    screen.onpointercancel = () => { lastPtr = null; };
-  }
-
   function playBassDrop() {
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -1854,178 +1525,108 @@
     } catch { /* ignore */ }
   }
 
-  async function resolveLocalMediaUrl(d) {
-    if (d.mediaUrl && !d.mediaUrl.startsWith("local:")) return d.mediaUrl;
-    const blob = await LocalMediaDB.get(d.id);
-    if (!blob) return "";
-    if (activeRevealObjectUrl) URL.revokeObjectURL(activeRevealObjectUrl);
-    activeRevealObjectUrl = URL.createObjectURL(blob);
-    return activeRevealObjectUrl;
-  }
-
   async function unlockDrop() {
-    if (!activeDrop) return;
-    const d = activeDrop;
-    const pos = position();
-
+    const d = getHuntTarget();
+    if (!d) return;
+    if (!currentPosition) {
+      toast("REAL GPS LOCK REQUIRED TO OPEN", "error");
+      return;
+    }
     if (d.unlockAt && d.unlockAt > Date.now()) {
-      toast("THIS TIME CAPSULE IS STILL LOCKED", "error");
+      toast(`TIME CAPSULE OPENS IN ${timeLeft(d.unlockAt)}`, "error");
       return;
     }
 
-    const clientDist = distanceMeters(pos, { lat: d.lat, lng: d.lng });
+    const clientDist = distanceMeters(currentPosition, { lat: d.lat, lng: d.lng });
     if (clientDist > GEOFENCE_METERS) {
-      toast(`${fmtDistance(clientDist)} away — move within ${GEOFENCE_METERS}m to unlock.`, "error");
+      toast(`${fmtDistance(clientDist)} away — walk within ${GEOFENCE_METERS}m to open.`, "error");
       return;
     }
 
-    let revealed = {
-      mediaType: d.mediaType || "text",
-      content: d.content || "",
-      mediaUrl: d.mediaUrl || "",
-      caption: d.caption || "",
-      clue: d.clue || "",
-      mystery: d.mystery,
-      senderName: d.senderName || "Ghost",
-      senderTag: d.senderTag || "@ghost",
-      pointsAwarded: d.unlocked ? 0 : 1
-    };
-
-    // Server-side authoritative Haversine <= 30m & Time Capsule check via Supabase RPC
-    if (isLiveSupabase() && d.fromSupabase) {
-      $("arStatus").textContent = `VERIFYING ${GEOFENCE_METERS}M GEOFENCE ON SERVER...`;
-      try {
-        const { data: rpc, error } = await sb.rpc("unlock_drop", {
-          drop_id: d.id,
-          user_lat: pos.lat,
-          user_lng: pos.lng,
-          claimer_tag: state.user?.tag || null
-        });
-        if (error) {
-          toast(`UNLOCK ERROR: ${error.message}`, "error");
-          $("arStatus").textContent = "VERIFICATION FAILED";
-          return;
-        }
-        if (!rpc?.ok) {
-          toast(rpc?.error || "CANNOT UNLOCK THIS DROP", "error");
-          $("arStatus").textContent = "SIGNAL LOCKED";
-          return;
-        }
-        revealed = {
-          mediaType: rpc.media_type || d.mediaType,
-          content: rpc.text_content || "",
-          mediaUrl: rpc.media_url || "",
-          caption: rpc.caption || "",
-          clue: rpc.clue || "",
-          mystery: Boolean(rpc.is_anonymous),
-          senderName: rpc.sender_name || d.senderName,
-          senderTag: rpc.sender_tag || d.senderTag,
-          pointsAwarded: rpc.points_awarded ?? (d.unlocked ? 0 : 1)
-        };
-      } catch (err) {
-        console.warn("unlock_drop RPC failed:", err);
-        toast("NETWORK ERROR VERIFYING DROP", "error");
+    $("arOpenDropBtn").disabled = true;
+    try {
+      const { data: rpc, error } = await sb.rpc("unlock_drop", {
+        drop_id: d.id,
+        user_lat: currentPosition.lat,
+        user_lng: currentPosition.lng,
+        claimer_tag: state.user?.tag || null
+      });
+      if (error || !rpc?.ok) {
+        toast(rpc?.error || error?.message || "COULD NOT UNLOCK DROP", "error");
         return;
       }
-    } else {
-      // Local mode: resolve blob from IndexedDB/Memory
-      if (revealed.mediaType !== "text") {
-        revealed.mediaUrl = await resolveLocalMediaUrl(d);
-      }
-      if (!d.unlocked) {
-        Store.update((s) => {
-          const found = s.drops.find((x) => x.id === d.id);
-          if (found) found.unlocked = true;
-          if (!s.unlocked.includes(d.id)) {
-            s.unlocked.push(d.id);
-            s.crowns = (s.crowns || 0) + 1;
-          }
-        });
-      }
-    }
 
-    // Update local state after successful unlock
-    d.unlocked = true;
-    Store.update((s) => {
-      const found = s.drops.find((x) => x.id === d.id);
-      if (found) found.unlocked = true;
-      if (!s.unlocked.includes(d.id)) {
-        s.unlocked.push(d.id);
-        if (isLiveSupabase() && revealed.pointsAwarded > 0) {
-          s.crowns = (s.crowns || 0) + revealed.pointsAwarded;
-        }
-      }
-    });
-    state = Store.get();
-    activeDrop = d;
-    renderDrops();
-    syncIdentity();
-    navigator.vibrate?.([100, 50, 200]);
-    playBassDrop();
+      const revealed = {
+        mediaType: rpc.media_type || d.mediaType,
+        content: rpc.text_content || "",
+        mediaUrl: rpc.media_url || "",
+        caption: rpc.caption || "",
+        clue: rpc.clue || "",
+        mystery: Boolean(rpc.is_anonymous),
+        senderName: rpc.sender_name || d.senderName || "Ghost",
+        senderTag: rpc.sender_tag || d.senderTag || "@ghost",
+        senderColor: rpc.sender_color || d.senderColor || "#00f5d4",
+        createdAt: rpc.created_at ? new Date(rpc.created_at).getTime() : d.createdAt,
+        pointsAwarded: rpc.points_awarded ?? (d.unlocked ? 0 : 1)
+      };
 
-    // Hide scanner reticle & hunt HUD
-    $("arTopBar").classList.add("hidden");
-    $("arTargetBar").classList.add("hidden");
-    $("arBearingRing").classList.add("hidden");
-    $("arCrosshair").classList.add("hidden");
-    $("arEdgeHint").classList.add("hidden");
-    $("arSpatialTarget").classList.add("hidden");
-    $("arDistancePanel").classList.add("hidden");
-    $("arOrb").classList.add("hidden");
-    $("arInstructions").classList.add("hidden");
-    $("arBottomBar").classList.add("hidden");
-    collapseMinimap();
+      d.unlocked = true;
+      Store.update((s) => {
+        const found = s.drops.find((x) => x.id === d.id);
+        if (found) found.unlocked = true;
+        if (!s.unlocked.includes(d.id)) s.unlocked.push(d.id);
+        if (revealed.pointsAwarded > 0) s.crowns = (s.crowns || 0) + revealed.pointsAwarded;
+      });
+      state = Store.get();
+      renderMiniDrops();
+      updateMinimap();
+      syncIdentity();
+      navigator.vibrate?.([100, 50, 200]);
+      playBassDrop();
 
-    // Render Snapchat-style Full-Screen Media Reveal for Photo / Video
-    if (revealed.mediaType === "photo" || revealed.mediaType === "video") {
-      showMediaReveal(d, revealed);
-    } else {
-      showCardReveal(d, revealed);
+      collapseMinimap();
+      if (revealed.mediaType === "photo" || revealed.mediaType === "video") showMediaReveal(d, revealed);
+      else showCardReveal(d, revealed);
+    } catch (err) {
+      console.warn("unlockDrop error:", err);
+      toast("NETWORK ERROR UNLOCKING DROP", "error");
+    } finally {
+      $("arOpenDropBtn").disabled = false;
     }
   }
 
   function showCardReveal(d, revealed) {
-    $("arTopBar").classList.remove("hidden");
-    $("arStatus").textContent = "SIGNAL DECRYPTED";
-    $("revealTitle").textContent =
-      d.unlockAt ? "TIME CAPSULE OPENED" :
-      revealed.mediaType === "voice" ? "VOICE SIGNAL FOUND" :
-      "YOU FOUND IT.";
+    $("revealTitle").textContent = d.unlockAt
+      ? "TIME CAPSULE OPENED"
+      : revealed.mediaType === "voice" ? "VOICE DROP OPENED" : "MESSAGE OPENED";
 
-    const bodyText = revealed.mystery
-      ? (revealed.clue ? `CLUE: ${revealed.clue}\n\n${revealed.content || "A hidden voice signal awaits below."}` : (revealed.content || "A hidden voice signal awaits below."))
-      : (revealed.content || "A voice note was left here.");
-    $("revealContent").textContent = bodyText;
+    setAvatar($("revealedSenderAvatar"), revealed.senderName, revealed.senderColor);
+    $("revealedSenderName").textContent = `DROPPED BY ${revealed.senderName.toUpperCase()}`;
+    $("revealedSenderMeta").textContent = `${revealed.senderTag} · ${fmtTime(revealed.createdAt)}${revealed.mystery ? " · MYSTERY REVEALED" : ""}`;
 
-    if (revealed.mystery) {
-      $("revealedBy").textContent = `SENDER REVEALED · ${revealed.senderName} ${revealed.senderTag}`;
-      $("revealedBy").classList.remove("hidden");
+    $("revealContent").textContent = revealed.content || (revealed.mediaType === "voice" ? "Listen to the voice drop below." : "");
+    if (revealed.clue) {
+      $("revealedClue").textContent = `CLUE: ${revealed.clue}`;
+      $("revealedClue").classList.remove("hidden");
     } else {
-      $("revealedBy").textContent = `FROM · ${revealed.senderName} ${revealed.senderTag}`;
-      $("revealedBy").classList.remove("hidden");
+      $("revealedClue").classList.add("hidden");
     }
 
     $("revealPoints").innerHTML = revealed.pointsAwarded > 0
       ? `+${revealed.pointsAwarded} <span>TURF POINT</span>`
-      : `CLAIMED <span>ALREADY IN COLLECTION</span>`;
+      : `OPENED <span>ALREADY CLAIMED</span>`;
 
     const voiceEl = $("revealedVoice");
-    const fallbackBtn = $("playVoiceFallback");
-    fallbackBtn.classList.add("hidden");
-
+    $("playVoiceFallback").classList.add("hidden");
     if (revealed.mediaType === "voice" && revealed.mediaUrl) {
       voiceEl.src = revealed.mediaUrl;
       voiceEl.classList.remove("hidden");
-      voiceEl.play().catch(() => {
-        fallbackBtn.classList.remove("hidden");
-      });
+      voiceEl.play().catch(() => $("playVoiceFallback").classList.remove("hidden"));
     } else {
-      voiceEl.pause();
-      voiceEl.removeAttribute("src");
-      voiceEl.classList.add("hidden");
-      if (revealed.mediaType === "voice") toast("VOICE AUDIO UNAVAILABLE FOR THIS DROP", "error");
+      voiceEl.pause(); voiceEl.removeAttribute("src"); voiceEl.classList.add("hidden");
     }
     $("revealCard").classList.remove("hidden");
+    updateMinimapVisibility();
   }
 
   function showMediaReveal(d, revealed) {
@@ -2035,120 +1636,66 @@
     const muteBtn = $("mediaMuteBtn");
     const playBtn = $("mediaPlayBtn");
 
-    imgEl.classList.add("hidden");
-    imgEl.removeAttribute("src");
-    vidEl.pause();
-    vidEl.classList.add("hidden");
-    vidEl.removeAttribute("src");
-    muteBtn.classList.add("hidden");
-    playBtn.classList.add("hidden");
+    imgEl.classList.add("hidden"); imgEl.removeAttribute("src");
+    vidEl.pause(); vidEl.classList.add("hidden"); vidEl.removeAttribute("src");
+    muteBtn.classList.add("hidden"); playBtn.classList.add("hidden");
 
-    $("mediaTypePill").textContent = d.unlockAt
-      ? `TIME CAPSULE · ${revealed.mediaType.toUpperCase()}`
-      : revealed.mediaType === "video" ? "VIDEO SNAP" : "PHOTO SNAP";
-    $("mediaSenderLabel").textContent = revealed.mystery
-      ? `REVEALED: ${revealed.senderName} ${revealed.senderTag}`
-      : `${revealed.senderName} ${revealed.senderTag}`;
+    $("mediaTypePill").textContent = d.unlockAt ? `TIME CAPSULE · ${revealed.mediaType.toUpperCase()}` : revealed.mediaType === "video" ? "VIDEO DROP" : "PHOTO DROP";
+    $("mediaSenderLabel").textContent = `DROPPED BY ${revealed.senderName} (${revealed.senderTag}) · ${fmtTime(revealed.createdAt)}`;
 
-    if (revealed.caption) {
-      $("revealedCaption").textContent = revealed.caption;
-      $("revealedCaption").classList.remove("hidden");
-    } else {
-      $("revealedCaption").classList.add("hidden");
+    if (revealed.caption) { $("revealedCaption").textContent = revealed.caption; $("revealedCaption").classList.remove("hidden"); }
+    else $("revealedCaption").classList.add("hidden");
+
+    if (revealed.clue) { $("mediaCluePill").textContent = `CLUE: ${revealed.clue}`; $("mediaCluePill").classList.remove("hidden"); }
+    else $("mediaCluePill").classList.add("hidden");
+
+    $("mediaPointsBadge").innerHTML = revealed.pointsAwarded > 0 ? `+${revealed.pointsAwarded} <span>TURF POINT</span>` : `OPENED <span>VIEWING</span>`;
+
+    if (revealed.mediaType === "photo" && revealed.mediaUrl) {
+      imgEl.src = revealed.mediaUrl;
+      imgEl.classList.remove("hidden");
+    } else if (revealed.mediaType === "video" && revealed.mediaUrl) {
+      vidEl.src = revealed.mediaUrl;
+      vidEl.muted = true; vidEl.loop = true; vidEl.playsInline = true;
+      vidEl.classList.remove("hidden");
+      muteBtn.classList.remove("hidden"); playBtn.classList.remove("hidden");
+      muteBtn.textContent = "🔇 UNMUTE"; playBtn.textContent = "❚❚ PAUSE";
+      vidEl.play().catch(() => { playBtn.textContent = "▶ PLAY"; });
     }
-
-    if (revealed.mystery && revealed.clue) {
-      $("mediaCluePill").textContent = `CLUE: ${revealed.clue}`;
-      $("mediaCluePill").classList.remove("hidden");
-    } else {
-      $("mediaCluePill").classList.add("hidden");
-    }
-
-    $("mediaPointsBadge").innerHTML = revealed.pointsAwarded > 0
-      ? `+${revealed.pointsAwarded} <span>TURF POINT</span>`
-      : `CLAIMED <span>VIEWING SNAP</span>`;
-
-    if (revealed.mediaType === "photo") {
-      if (revealed.mediaUrl) {
-        imgEl.src = revealed.mediaUrl;
-        imgEl.classList.remove("hidden");
-      } else {
-        toast("PHOTO MEDIA UNAVAILABLE", "error");
-      }
-    } else if (revealed.mediaType === "video") {
-      if (revealed.mediaUrl) {
-        vidEl.src = revealed.mediaUrl;
-        vidEl.muted = true; // Start muted so iOS/Android autoplay succeeds reliably
-        vidEl.loop = true;
-        vidEl.playsInline = true;
-        vidEl.classList.remove("hidden");
-        muteBtn.classList.remove("hidden");
-        playBtn.classList.remove("hidden");
-        muteBtn.textContent = "🔇 UNMUTE";
-        playBtn.textContent = "❚❚ PAUSE";
-        vidEl.play().catch(() => {
-          playBtn.textContent = "▶ PLAY";
-        });
-      } else {
-        toast("VIDEO MEDIA UNAVAILABLE", "error");
-      }
-    }
-
     stage.classList.remove("hidden");
     updateMinimapVisibility();
   }
 
-  function closeAR() {
-    stopStream(cameraStream);
-    cameraStream = null;
-    $("cameraVideo").srcObject = null;
-
-    // Stop any playing reveal media cleanly
-    $("revealedVoice").pause();
-    $("revealedVoice").removeAttribute("src");
-    $("revealedVideo").pause();
-    $("revealedVideo").removeAttribute("src");
+  function closeReveal() {
+    $("revealedVoice").pause(); $("revealedVoice").removeAttribute("src");
+    $("revealedVideo").pause(); $("revealedVideo").removeAttribute("src");
     $("revealedPhoto").removeAttribute("src");
-
-    if (activeRevealObjectUrl) {
-      URL.revokeObjectURL(activeRevealObjectUrl);
-      activeRevealObjectUrl = null;
-    }
-
-    $("arScreen").classList.add("hidden");
-    $("arScreen").classList.remove("camera-on");
-
-    if (orientationHandler) {
-      window.removeEventListener("deviceorientation", orientationHandler);
-      orientationHandler = null;
-    }
-    $("arScreen").onpointerdown = null;
-    $("arScreen").onpointermove = null;
-    $("arScreen").onpointerup = null;
-    $("arScreen").onpointercancel = null;
-    arTouchYawOffset = 0;
-    arTouchPitchOffset = 0;
-    wasInRangeInAR = false;
-    collapseMinimap();
-
-    const wasRevealed = !$("revealCard").classList.contains("hidden") || !$("mediaRevealStage").classList.contains("hidden");
     $("revealCard").classList.add("hidden");
     $("mediaRevealStage").classList.add("hidden");
     updateMinimapVisibility();
-    updateHeadingUI();
-
-    if (wasRevealed) {
-      activeDrop = null;
-      renderMiniDrops();
-      updateMinimap();
-    } else if (activeDrop) {
-      openModal("pinModal");
-    }
+    updateARHuntHUD();
   }
 
   // =========================================================================
-  // EVENT BINDINGS & BOOT
+  // START EXPERIENCE & EVENTS
   // =========================================================================
+  async function startMainExperience() {
+    if (typeof window.DeviceOrientationEvent?.requestPermission === "function") {
+      try { await window.DeviceOrientationEvent.requestPermission(); } catch { /* ignore */ }
+    }
+    initMiniMap();
+    startCompassTracking();
+    startLocation();
+    await startMainCamera();
+    setupAim();
+    if (isLiveSupabase()) {
+      await syncUserToSupabase(state.user);
+      await loadSupabaseState();
+      subscribeRealtime();
+    }
+    updateMinimapVisibility();
+  }
+
   function bindEvents() {
     $("displayName").addEventListener("input", updateTagPreview);
     $("displayName").addEventListener("keydown", (e) => { if (e.key === "Enter") completeOnboarding(); });
@@ -2161,46 +1708,54 @@
       document.querySelectorAll(".color-swatch").forEach((x) => x.classList.toggle("selected", x === b));
     });
 
+    $("retryGpsBtn").onclick = startLocation;
+    $("alertsButton").onclick = () => { renderAlertsList(); openModal("alertsModal"); };
+    $("clearAlertsBtn").onclick = () => {
+      Store.update((s) => s.notifications.forEach((n) => { n.read = true; }));
+      state = Store.get();
+      updateAlertsBadge();
+      renderAlertsList();
+    };
+    $("alertsList").addEventListener("click", (e) => {
+      const item = e.target.closest("[data-alert-drop]");
+      if (!item) return;
+      Store.update((s) => {
+        const hit = s.notifications.find((n) => n.id === item.dataset.alertId);
+        if (hit) hit.read = true;
+      });
+      state = Store.get();
+      updateAlertsBadge();
+      closeModal("alertsModal");
+      selectRadarDrop(item.dataset.alertDrop);
+    });
+    $("liveNotifBanner").onclick = () => {
+      $("liveNotifBanner").classList.add("hidden");
+      if (pendingNotifDropId) selectRadarDrop(pendingNotifDropId);
+    };
+
+    $("helpButton").onclick = () => openModal("helpModal");
+    $("dockHelpBtn").onclick = () => openModal("helpModal");
     $("profileButton").onclick = () => { syncIdentity(); openModal("profileModal"); };
-    $("crownButton").onclick = () => { syncIdentity(); openModal("profileModal"); };
     $("friendsButton").onclick = () => { renderFriends(); openModal("friendsModal"); };
+    $("dockRadarBtn").onclick = () => expandMinimap();
 
     $("copyInvite").onclick = async () => {
       if (!state.user) return;
       const url = `${location.origin}${location.pathname}?add=${encodeURIComponent(state.user.tag)}`;
-      try {
-        await navigator.clipboard.writeText(url);
-        toast("INVITE LINK COPIED");
-      } catch {
-        prompt("COPY YOUR INVITE LINK", url);
-      }
+      try { await navigator.clipboard.writeText(url); toast("INVITE LINK COPIED"); }
+      catch { prompt("COPY YOUR INVITE LINK", url); }
     };
-
     $("addFriendButton").onclick = () => addFriendByTag($("friendSearch").value);
     $("friendSearch").addEventListener("keydown", (e) => { if (e.key === "Enter") addFriendByTag($("friendSearch").value); });
 
     $("createButton").onclick = openCreate;
-    $("quickCreate").onclick = openCreate;
     document.querySelectorAll("[data-close]").forEach((b) => { b.onclick = () => closeModal(b.dataset.close); });
-
-    ["friendsModal", "profileModal", "pinModal", "onboardingModal", "createSheet"].forEach((id) => {
-      $(id).addEventListener("click", (e) => {
-        if (e.target.id === id && id !== "onboardingModal") closeModal(id);
-      });
+    ["friendsModal", "profileModal", "alertsModal", "helpModal", "createSheet"].forEach((id) => {
+      $(id).addEventListener("click", (e) => { if (e.target.id === id) closeModal(id); });
     });
-
     $("editIdentity").onclick = () => { closeModal("profileModal"); showOnboarding(true); };
-    $("demoButton").onclick = toggleDemo;
-    $("demoStepButton").onclick = moveDemo;
-    $("locateButton").onclick = () => {
-      if (!state.demoMode) startLocation();
-      else map?.setView([position().lat, position().lng], 18, { animate: true });
-    };
-    $("brandHome").onclick = () => map?.setView([position().lat, position().lng], 17, { animate: true });
-    $("zoomIn").onclick = () => map?.zoomIn();
-    $("zoomOut").onclick = () => map?.zoomOut();
 
-    // Create Drop type switcher
+    // Drop creation
     document.querySelectorAll(".type-card").forEach((b) => { b.onclick = () => selectType(b.dataset.type); });
     $("dropText").addEventListener("input", () => { $("charCount").textContent = $("dropText").value.length; });
     $("mysteryToggle").onchange = () => $("clueGroup").classList.toggle("hidden", !$("mysteryToggle").checked);
@@ -2212,81 +1767,61 @@
       };
     });
 
-    // Voice bindings
     $("recordButton").onclick = startVoiceRecording;
     $("stopRecordButton").onclick = stopVoiceRecording;
     $("rerecordButton").onclick = () => {
       voiceBlob = null;
       if (voicePreviewUrl) { URL.revokeObjectURL(voicePreviewUrl); voicePreviewUrl = null; }
-      $("voicePreview").pause();
-      resetVoiceUI();
+      $("voicePreview").pause(); resetVoiceUI();
     };
 
-    // Photo Snap bindings
     $("openPhotoCamBtn").onclick = openPhotoCamera;
     $("photoFlipBtn").onclick = () => { photoFacing = photoFacing === "environment" ? "user" : "environment"; openPhotoCamera(); };
     $("photoShutterBtn").onclick = capturePhotoFromCamera;
-    $("photoCamCancelBtn").onclick = resetPhotoUI;
+    $("photoCamCancelBtn").onclick = () => { resetPhotoUI(); startMainCamera(); };
     $("photoUploadInput").onchange = (e) => handlePhotoUpload(e.target.files?.[0]);
     $("retakePhotoBtn").onclick = () => {
-      photoBlob = null;
-      if (photoPreviewUrl) { URL.revokeObjectURL(photoPreviewUrl); photoPreviewUrl = null; }
-      $("photoUploadInput").value = "";
-      resetPhotoUI();
+      photoBlob = null; if (photoPreviewUrl) { URL.revokeObjectURL(photoPreviewUrl); photoPreviewUrl = null; }
+      $("photoUploadInput").value = ""; resetPhotoUI();
     };
 
-    // Video Snap bindings
     $("openVideoCamBtn").onclick = openVideoCamera;
     $("videoFlipBtn").onclick = () => { videoFacing = videoFacing === "environment" ? "user" : "environment"; openVideoCamera(); };
     $("videoRecToggleBtn").onclick = toggleVideoRecord;
-    $("videoCamCancelBtn").onclick = resetVideoUI;
+    $("videoCamCancelBtn").onclick = () => { resetVideoUI(); startMainCamera(); };
     $("videoUploadInput").onchange = (e) => handleVideoUpload(e.target.files?.[0]);
     $("retakeVideoBtn").onclick = () => {
-      videoBlob = null;
-      if (videoPreviewUrl) { URL.revokeObjectURL(videoPreviewUrl); videoPreviewUrl = null; }
-      $("videoUploadInput").value = "";
-      resetVideoUI();
+      videoBlob = null; if (videoPreviewUrl) { URL.revokeObjectURL(videoPreviewUrl); videoPreviewUrl = null; }
+      $("videoUploadInput").value = ""; resetVideoUI();
     };
 
-    // Step 2 & Deploy
     $("toRecipients").onclick = toRecipients;
     $("backToCreate").onclick = () => {
-      $("createStepTwo").classList.add("hidden");
-      $("createStepOne").classList.remove("hidden");
-      $("stepDot2").classList.remove("active");
-      $("stepDot1").classList.add("active");
+      $("createStepTwo").classList.add("hidden"); $("createStepOne").classList.remove("hidden");
+      $("stepDot2").classList.remove("active"); $("stepDot1").classList.add("active");
     };
-    $("recipientList").addEventListener("change", () => {
-      $("sendSummary").textContent = `${document.querySelectorAll(".recipient-check:checked").length} FRIENDS SELECTED`;
-    });
+    $("recipientList").addEventListener("change", updateSendSummary);
+    $("publicToggle").addEventListener("change", updateSendSummary);
     $("dropHereButton").onclick = createDrop;
 
-    // AR & Reveals & Interactive Tactical Radar
-    $("huntButton").onclick = openNearestHunt;
-    $("huntLockedARButton").onclick = openAR;
-    $("openARButton").onclick = openAR;
+    // AR Hunt, Floating 3D Box & Interactive Radar
     $("arNextTargetBtn").onclick = cycleHuntTarget;
-    $("arDemoStepBtn").onclick = moveDemo;
-    $("arOrb").onclick = unlockDrop;
-    $("closeAR").onclick = closeAR;
-    $("finishReveal").onclick = closeAR;
-    $("closeMediaReveal").onclick = closeAR;
-    $("finishMediaReveal").onclick = closeAR;
+    $("arDropBox").onclick = unlockDrop;
+    $("arOpenDropBtn").onclick = unlockDrop;
+    $("finishReveal").onclick = closeReveal;
+    $("closeMediaReveal").onclick = closeReveal;
+    $("finishMediaReveal").onclick = closeReveal;
     $("tacticalMinimap").onclick = toggleMinimapExpand;
     $("miniExpandBtn").onclick = toggleMinimapExpand;
     $("radarBackdrop").onclick = collapseMinimap;
     $("radarDropStrip").addEventListener("click", (e) => {
       const chip = e.target.closest("[data-drop-id]");
-      if (chip) {
-        e.stopPropagation();
-        selectRadarDrop(chip.dataset.dropId);
-      }
+      if (chip) { e.stopPropagation(); selectRadarDrop(chip.dataset.dropId); }
     });
 
     $("playVoiceFallback").onclick = () => {
       $("revealedVoice").play().then(() => $("playVoiceFallback").classList.add("hidden")).catch(() => toast("TAP AUDIO CONTROLS TO PLAY", "error"));
     };
-
     $("mediaMuteBtn").onclick = () => {
       const v = $("revealedVideo");
       v.muted = !v.muted;
@@ -2294,44 +1829,49 @@
     };
     $("mediaPlayBtn").onclick = () => {
       const v = $("revealedVideo");
-      if (v.paused) {
-        v.play().catch(() => {});
-        $("mediaPlayBtn").textContent = "❚❚ PAUSE";
-      } else {
-        v.pause();
-        $("mediaPlayBtn").textContent = "▶ PLAY";
-      }
+      if (v.paused) { v.play().catch(() => {}); $("mediaPlayBtn").textContent = "❚❚ PAUSE"; }
+      else { v.pause(); $("mediaPlayBtn").textContent = "▶ PLAY"; }
+    };
+
+    // PWA Install prompt (Android Chrome)
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      $("installAppBtn").classList.remove("hidden");
+    });
+    $("installAppBtn").onclick = async () => {
+      if (!deferredInstallPrompt) return;
+      deferredInstallPrompt.prompt();
+      await deferredInstallPrompt.userChoice;
+      deferredInstallPrompt = null;
+      $("installAppBtn").classList.add("hidden");
     };
 
     $("capsuleDate").min = localDateTimeMin();
   }
 
   function tick() {
-    if (activeDrop && !$("pinModal").classList.contains("hidden")) updatePinCard();
-    if (!$("arScreen").classList.contains("hidden")) updateARHuntHUD();
     state = Store.get();
     if (state.drops.some(isExpired)) {
       Store.update((d) => { d.drops = d.drops.filter((x) => !isExpired(x)); });
       state = Store.get();
-      renderDrops();
+      renderMiniDrops();
+      updateMinimap();
     }
+    updateARHuntHUD();
   }
 
   async function boot() {
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("./sw.js").catch(() => {});
+    }
     bindEvents();
     handleInviteParam();
     if (!state.user) {
       showOnboarding();
-      updateSyncUI();
-      updateMinimapVisibility();
     } else {
       syncIdentity();
-      initMap();
-      if (isLiveSupabase()) {
-        await syncUserToSupabase(state.user);
-        await loadSupabaseState();
-        subscribeRealtime();
-      }
+      await startMainExperience();
     }
     setInterval(tick, 1000);
   }
