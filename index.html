@@ -70,8 +70,9 @@
     </div>
   </div>
 
-  <!-- Free Fire-style Tactical Top-Corner Minimap (active in Map & AR Hunt) -->
-  <aside class="tactical-minimap" id="tacticalMinimap" aria-label="Tactical GPS minimap">
+  <!-- Free Fire-style Interactive Expandable Radar / Minimap (active in Map & AR Hunt) -->
+  <div class="radar-backdrop hidden" id="radarBackdrop"></div>
+  <aside class="tactical-minimap" id="tacticalMinimap" aria-label="Tactical GPS radar">
     <div class="mini-map-canvas" id="miniMap"></div>
     <div class="mini-grid-overlay" aria-hidden="true">
       <div class="mini-prox-ring" id="miniProxRing" title="4.5m proximity ring"></div>
@@ -79,14 +80,15 @@
       <div class="mini-player-dot"></div>
     </div>
     <div class="mini-top-bar">
-      <span class="mini-label">RADAR</span>
+      <span class="mini-label">RADAR <small id="radarCountBadge"></small></span>
       <span class="mini-heading-readout" id="miniHeadingDeg">N 0°</span>
-      <button type="button" class="mini-expand-btn" id="miniExpandBtn" aria-label="Expand minimap" title="Tap to expand minimap">⤢</button>
+      <button type="button" class="mini-expand-btn" id="miniExpandBtn" aria-label="Expand radar" title="Expand radar">⤢</button>
     </div>
-    <div class="mini-bottom-bar">
+    <div class="mini-bottom-bar" id="miniBottomBar">
       <span class="mini-ring-tag">4.5M RING</span>
       <span class="mini-dist-tag" id="miniTargetDist">SCAN</span>
     </div>
+    <div class="radar-drop-strip hidden" id="radarDropStrip" aria-label="Nearby drops on radar"></div>
   </aside>
 
   <div class="toast-stack" id="toastStack" aria-live="polite"></div>
@@ -329,13 +331,21 @@
     <div class="ar-target-bar" id="arTargetBar">
       <span class="ar-target-pill" id="arTargetTypePill">TEXT DROP</span>
       <button type="button" class="ar-next-btn" id="arNextTargetBtn">NEXT TARGET ↻</button>
+      <button type="button" class="ar-next-btn hidden" id="arDemoStepBtn">DEMO »</button>
     </div>
 
-    <!-- Directional Bearing Ring + Reticle (Light Wars AR inspired) -->
+    <!-- Directional Bearing Ring + Fixed Center Crosshair + Floating Spatial Target -->
     <div class="ar-bearing-ring" id="arBearingRing">
       <div class="ar-bearing-arrow" id="arBearingArrow"><span>▲</span></div>
     </div>
     <div class="ar-crosshair" id="arCrosshair"><i></i><i></i><i></i><i></i><span>+</span></div>
+    <div class="ar-edge-hint hidden" id="arEdgeHint"></div>
+
+    <div class="ar-spatial-target" id="arSpatialTarget">
+      <span class="ar-spatial-tag" id="arOrbTypeTag">DROP</span>
+      <button type="button" class="ar-drop-orb locked" id="arOrb" aria-label="Scan or unlock drop"><span>⌑</span><i></i></button>
+      <span class="ar-spatial-dist" id="arOrbDistTag">--m</span>
+    </div>
 
     <!-- Live Distance & Alignment Telemetry -->
     <div class="ar-distance-panel" id="arDistancePanel">
@@ -347,7 +357,6 @@
       <div class="ar-prox-track"><i id="arProxFill"></i></div>
     </div>
 
-    <button type="button" class="ar-drop-orb locked" id="arOrb" aria-label="Scan or unlock drop"><span>⌑</span><i></i></button>
     <div class="ar-instructions" id="arInstructions">MOVE WITHIN <b>5M</b> TO UNLOCK.</div>
 
     <div class="ar-bottom" id="arBottomBar">

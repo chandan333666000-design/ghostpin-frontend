@@ -150,11 +150,11 @@
   })();
 
   let state = Store.init();
-  let map = null, miniMap = null, playerMarker = null, playerCircle = null, miniProxCircle = null, dropLayers = new Map(), miniDropLayers = new Map();
+  let map = null, miniMap = null, playerMarker = null, playerCircle = null, miniProxCircle = null, miniPlayerMarker = null, dropLayers = new Map(), miniDropLayers = new Map();
   let currentPosition = null, lastGpsFix = null, watchId = null, realtimeChannel = null;
   let activeDrop = null, selectedType = "text", selectedExpiry = "2h", selectedColor = "#00f5d4";
   let pendingInviteTag = null;
-  let userHeadingDeg = 0, hasCompassHeading = false, arTouchYawOffset = 0, wasInRangeInAR = false, compassListener = null;
+  let userHeadingDeg = 0, hasCompassHeading = false, arTouchYawOffset = 0, arPitchDeg = 65, arTouchPitchOffset = 0, wasInRangeInAR = false, compassListener = null;
 
   // Media recording & capture state
   let micStream = null, voiceRecorder = null, audioChunks = [], voiceBlob = null, voicePreviewUrl = null, voiceTimer = null, voiceSeconds = 0;
@@ -397,13 +397,36 @@
       interactive: false
     }).addTo(miniMap);
 
+    miniPlayerMarker = L.marker(DEFAULT_CENTER, {
+      icon: L.divIcon({
+        className: "",
+        html: '<div class="mini-player-marker"><div class="mini-player-cone" id="miniMapCone"></div><div class="mini-player-core"></div></div>',
+        iconSize: [16, 16],
+        iconAnchor: [8, 8]
+      }),
+      zIndexOffset: 900,
+      interactive: false
+    }).addTo(miniMap);
+
     renderMiniDrops();
+  }
+
+  function dropIconGlyph(d) {
+    if (d.unlockAt) return "∞";
+    return d.mediaType === "photo" ? "◉" : d.mediaType === "video" ? "▶" : d.mediaType === "voice" ? "◖" : "✎";
+  }
+
+  function dropTypeShort(d) {
+    if (d.unlockAt) return "CAPSULE";
+    return d.mediaType === "photo" ? "PHOTO" : d.mediaType === "video" ? "VIDEO" : d.mediaType === "voice" ? "VOICE" : "TEXT";
   }
 
   function updateHeadingUI() {
     const effective = (userHeadingDeg + arTouchYawOffset + 360) % 360;
     const cone = $("miniHeadingCone");
     if (cone) cone.style.transform = `translate(-50%, -50%) rotate(${effective}deg)`;
+    const mapCone = $("miniMapCone");
+    if (mapCone) mapCone.style.transform = `translate(-50%, -50%) rotate(${effective}deg)`;
     const degEl = $("miniHeadingDeg");
     if (degEl) degEl.textContent = `${cardinalDir(effective)} ${Math.round(effective)}°`;
     if (!$("arScreen").classList.contains("hidden")) updateARHuntHUD();
@@ -412,13 +435,19 @@
   function startCompassTracking() {
     if (compassListener) return;
     compassListener = (e) => {
+      if (typeof e.beta === "number" && Number.isFinite(e.beta)) {
+        arPitchDeg = Math.max(0, Math.min(130, e.beta));
+      }
       let deg = null;
       if (typeof e.webkitCompassHeading === "number" && Number.isFinite(e.webkitCompassHeading)) {
         deg = e.webkitCompassHeading;
       } else if (e.alpha != null && (e.absolute === true || e.type === "deviceorientationabsolute")) {
         deg = (360 - e.alpha) % 360;
       }
-      if (deg == null || !Number.isFinite(deg)) return;
+      if (deg == null || !Number.isFinite(deg)) {
+        if (!$("arScreen").classList.contains("hidden")) updateARHuntHUD();
+        return;
+      }
       hasCompassHeading = true;
       userHeadingDeg = (deg + 360) % 360;
       updateHeadingUI();
@@ -438,31 +467,104 @@
     return [...list].sort((a, b) => distanceMeters(pos, a) - distanceMeters(pos, b))[0] || null;
   }
 
+  function renderRadarDropStrip() {
+    const strip = $("radarDropStrip");
+    if (!strip) return;
+    const pos = position();
+    const sorted = [...visibleDrops()].sort((a, b) => distanceMeters(pos, a) - distanceMeters(pos, b));
+    const target = getHuntTarget();
+    const countEl = $("radarCountBadge");
+    if (countEl) {
+      const expanded = $("tacticalMinimap")?.classList.contains("expanded");
+      countEl.textContent = expanded ? `${sorted.length} DROP${sorted.length === 1 ? "" : "S"}` : "";
+    }
+    if (!sorted.length) {
+      strip.innerHTML = '<div class="radar-empty">NO ACTIVE DROPS NEARBY</div>';
+      return;
+    }
+    strip.innerHTML = sorted.map((d) => {
+      const dist = distanceMeters(pos, { lat: d.lat, lng: d.lng });
+      const inRange = dist <= GEOFENCE_METERS;
+      const color = dropColor(d);
+      const isTarget = Boolean(target && target.id === d.id);
+      const sub = d.mystery ? (d.clue || "MYSTERY SIGNAL") : (d.caption || d.content || `${d.senderName}`);
+      return `<button type="button" class="radar-drop-chip${isTarget ? " active" : ""}" data-drop-id="${escapeHTML(d.id)}" style="--chip:${color}">
+        <div class="radar-drop-chip-top"><span>${dropIconGlyph(d)} ${dropTypeShort(d)}</span><span>${inRange ? "READY" : "LOCKED"}</span></div>
+        <strong>${inRange ? `≤ ${GEOFENCE_METERS}m` : fmtDistance(dist)}</strong>
+        <small>${escapeHTML(sub)}</small>
+      </button>`;
+    }).join("");
+  }
+
+  function selectRadarDrop(id) {
+    const found = visibleDrops().find((d) => d.id === id);
+    if (!found) return;
+    activeDrop = found;
+    wasInRangeInAR = false;
+    collapseMinimap();
+    map?.flyTo([found.lat, found.lng], 18, { animate: true, duration: 0.45 });
+    renderMiniDrops();
+    updateMinimap();
+    if (!$("arScreen").classList.contains("hidden")) {
+      updateARHuntHUD();
+      toast(`TARGET LOCKED · ${dropTypeShort(found)}`);
+    } else {
+      openAR();
+    }
+  }
+
   function renderMiniDrops() {
     if (!miniMap) return;
     miniDropLayers.forEach((layer) => miniMap.removeLayer(layer));
     miniDropLayers.clear();
+    const expanded = $("tacticalMinimap")?.classList.contains("expanded");
+    const pos = position();
     const target = getHuntTarget();
+
     visibleDrops().forEach((d) => {
       const color = dropColor(d);
       const isTarget = Boolean(target && target.id === d.id);
+      const dist = distanceMeters(pos, { lat: d.lat, lng: d.lng });
+      const html = expanded
+        ? `<div class="mini-blip-pin${isTarget ? " target" : ""}" style="--blip:${color}"><b>${dropIconGlyph(d)}</b><span>${fmtDistance(dist)}</span></div>`
+        : `<div class="mini-blip${isTarget ? " target" : ""}" style="--blip:${color}"></div>`;
+
       const icon = L.divIcon({
         className: "",
-        html: `<div class="mini-blip${isTarget ? " target" : ""}" style="--blip:${color}"></div>`,
-        iconSize: [isTarget ? 13 : 10, isTarget ? 13 : 10],
-        iconAnchor: [isTarget ? 6.5 : 5, isTarget ? 6.5 : 5]
+        html,
+        iconSize: expanded ? [0, 0] : [isTarget ? 13 : 10, isTarget ? 13 : 10],
+        iconAnchor: expanded ? [0, 0] : [isTarget ? 6.5 : 5, isTarget ? 6.5 : 5]
       });
-      const marker = L.marker([d.lat, d.lng], { icon, interactive: false }).addTo(miniMap);
+      const marker = L.marker([d.lat, d.lng], { icon, interactive: expanded }).addTo(miniMap);
+      if (expanded) {
+        marker.on("click", (ev) => {
+          L.DomEvent.stopPropagation(ev);
+          selectRadarDrop(d.id);
+        });
+      }
       miniDropLayers.set(d.id, marker);
     });
+    renderRadarDropStrip();
   }
 
-  function updateMinimap() {
+  function updateMinimap(fitOnExpand = false) {
     if (!miniMap) return;
     const pos = position();
     const expanded = $("tacticalMinimap")?.classList.contains("expanded");
-    miniMap.setView([pos.lat, pos.lng], expanded ? 17 : 18, { animate: false });
     if (miniProxCircle) miniProxCircle.setLatLng([pos.lat, pos.lng]);
+    if (miniPlayerMarker) miniPlayerMarker.setLatLng([pos.lat, pos.lng]);
+
+    if (!expanded) {
+      miniMap.setView([pos.lat, pos.lng], 18, { animate: false });
+    } else if (fitOnExpand) {
+      const list = visibleDrops();
+      const pts = [[pos.lat, pos.lng], ...list.filter((d) => distanceMeters(pos, d) < 5000).map((d) => [d.lat, d.lng])];
+      if (pts.length > 1) {
+        miniMap.fitBounds(L.latLngBounds(pts), { padding: [36, 36], maxZoom: 17, animate: false });
+      } else {
+        miniMap.setView([pos.lat, pos.lng], 17, { animate: false });
+      }
+    }
 
     const target = getHuntTarget();
     const distEl = $("miniTargetDist");
@@ -476,20 +578,59 @@
     const inRange = dist <= GEOFENCE_METERS;
     distEl.textContent = inRange ? `≤ ${GEOFENCE_METERS}M` : fmtDistance(dist);
     distEl.classList.toggle("ready", inRange);
+    if (expanded) renderRadarDropStrip();
+  }
+
+  function collapseMinimap() {
+    const mm = $("tacticalMinimap");
+    if (!mm || !mm.classList.contains("expanded")) return;
+    mm.classList.remove("expanded");
+    $("radarBackdrop")?.classList.add("hidden");
+    $("radarDropStrip")?.classList.add("hidden");
+    $("miniExpandBtn").textContent = "⤢";
+    $("radarCountBadge").textContent = "";
+    if (miniMap) {
+      miniMap.dragging.disable();
+      miniMap.touchZoom.disable();
+      setTimeout(() => {
+        miniMap.invalidateSize();
+        renderMiniDrops();
+        updateMinimap();
+        updateHeadingUI();
+      }, 240);
+    }
+  }
+
+  function expandMinimap() {
+    const mm = $("tacticalMinimap");
+    if (!mm) return;
+    mm.classList.add("expanded");
+    $("radarBackdrop")?.classList.remove("hidden");
+    $("radarDropStrip")?.classList.remove("hidden");
+    $("miniExpandBtn").textContent = "✕";
+    if (miniMap) {
+      miniMap.dragging.enable();
+      miniMap.touchZoom.enable();
+      setTimeout(() => {
+        miniMap.invalidateSize();
+        renderMiniDrops();
+        updateMinimap(true);
+        updateHeadingUI();
+      }, 240);
+    }
   }
 
   function toggleMinimapExpand(e) {
     if (e) e.stopPropagation();
     const mm = $("tacticalMinimap");
     if (!mm) return;
-    const expanded = mm.classList.toggle("expanded");
-    $("miniExpandBtn").textContent = expanded ? "⤡" : "⤢";
-    if (miniMap) {
-      setTimeout(() => {
-        miniMap.invalidateSize();
-        updateMinimap();
-      }, 260);
+    const isExpanded = mm.classList.contains("expanded");
+    const clickedCloseBtn = e?.target?.closest("#miniExpandBtn");
+    if (isExpanded) {
+      if (clickedCloseBtn || e?.target?.id === "radarBackdrop") collapseMinimap();
+      return;
     }
+    expandMinimap();
   }
 
   function updatePlayerPosition(pan = true) {
@@ -1485,7 +1626,7 @@
       closeModal("createSheet");
       renderDrops();
       syncIdentity();
-      toast("DROP DEPLOYED · 30M GEOFENCE ACTIVE");
+      toast(`DROP DEPLOYED · ${GEOFENCE_METERS}M GEOFENCE ACTIVE`);
       if (map) map.setView([pos.lat, pos.lng], 18, { animate: true });
     } catch (err) {
       console.error("createDrop error:", err);
@@ -1545,11 +1686,38 @@
       : d.mediaType === "photo" ? "PHOTO DROP" : d.mediaType === "video" ? "VIDEO DROP" : d.mediaType === "voice" ? "VOICE DROP" : "TEXT DROP";
     $("arTargetTypePill").textContent = typeLabel;
     $("arNextTargetBtn").classList.toggle("hidden", visibleDrops().length <= 1);
+    $("arDemoStepBtn").classList.toggle("hidden", !state.demoMode);
 
     const targetBearing = bearingDegrees(pos, { lat: d.lat, lng: d.lng });
     const effectiveHeading = (userHeadingDeg + arTouchYawOffset + 360) % 360;
     const rel = angleDelta(targetBearing, effectiveHeading);
     const aligned = Math.abs(rel) <= 22;
+
+    // Spatial horizontal/vertical positioning across the live camera stream
+    const maxShiftX = Math.min(148, window.innerWidth * 0.39);
+    const clampedRel = Math.max(-38, Math.min(38, rel));
+    const shiftX = (clampedRel / 38) * maxShiftX;
+    const effectivePitch = Math.max(15, Math.min(115, arPitchDeg + arTouchPitchOffset));
+    const shiftY = Math.max(-96, Math.min(96, (65 - effectivePitch) * 2.1));
+
+    const spatialEl = $("arSpatialTarget");
+    if (spatialEl) {
+      spatialEl.style.transform = `translate(calc(-50% + ${shiftX.toFixed(1)}px), calc(-50% + ${shiftY.toFixed(1)}px))`;
+      spatialEl.classList.toggle("unlocked", inRange);
+    }
+    $("arOrbTypeTag").textContent = `${dropIconGlyph(d)} ${dropTypeShort(d)}`;
+    $("arOrbDistTag").textContent = inRange ? `≤ ${GEOFENCE_METERS}M · TAP` : `${fmtDistance(dist)} away`;
+
+    const edgeHint = $("arEdgeHint");
+    if (edgeHint) {
+      if (Math.abs(rel) > 36) {
+        edgeHint.classList.remove("hidden", "left", "right");
+        edgeHint.classList.add(rel > 0 ? "right" : "left");
+        edgeHint.textContent = rel > 0 ? `${Math.round(rel)}° ▶` : `◀ ${Math.round(-rel)}°`;
+      } else {
+        edgeHint.classList.add("hidden");
+      }
+    }
 
     $("arBearingArrow").style.transform = `rotate(${rel}deg)`;
     $("arBearingRing").classList.toggle("aligned", aligned || inRange);
@@ -1611,7 +1779,9 @@
     startCompassTracking();
 
     arTouchYawOffset = 0;
+    arTouchPitchOffset = 0;
     wasInRangeInAR = false;
+    collapseMinimap();
     closeModal("pinModal");
     $("arScreen").classList.remove("hidden");
     $("arTopBar").classList.remove("hidden");
@@ -1619,6 +1789,7 @@
     $("arBearingRing").classList.remove("hidden");
     $("arCrosshair").classList.remove("hidden");
     $("arDistancePanel").classList.remove("hidden");
+    $("arSpatialTarget").classList.remove("hidden");
     $("arOrb").classList.remove("hidden");
     $("arInstructions").classList.remove("hidden");
     $("arBottomBar").classList.remove("hidden");
@@ -1646,21 +1817,10 @@
   }
 
   function setupAim() {
-    const cross = $("arCrosshair"), orb = $("arOrb"), screen = $("arScreen");
-    let x = 0, y = 0, lastPtr = null;
+    const orb = $("arOrb"), screen = $("arScreen");
+    let lastPtr = null;
 
-    if (window.DeviceOrientationEvent) {
-      orientationHandler = (e) => {
-        if (e.gamma == null || e.beta == null) return;
-        x = Math.max(-35, Math.min(35, e.gamma));
-        y = Math.max(-28, Math.min(28, (e.beta - 45) * 0.4));
-        cross.style.transform = `translate(calc(-50% + ${x}px),calc(-50% + ${y}px))`;
-        orb.style.transform = `translate(calc(-50% + ${x}px),calc(-50% + ${y}px))`;
-      };
-      window.addEventListener("deviceorientation", orientationHandler);
-    }
-
-    // Touch/mouse drag across AR viewfinder adjusts simulated yaw + orb offset for devices without compass
+    // Touch/mouse drag across AR viewfinder shifts yaw & pitch for devices without compass/gyro
     screen.onpointerdown = (e) => {
       if (e.target.closest("button") && e.target.closest("button") !== orb) return;
       lastPtr = { x: e.clientX, y: e.clientY };
@@ -1670,10 +1830,7 @@
       const dx = e.clientX - lastPtr.x, dy = e.clientY - lastPtr.y;
       lastPtr = { x: e.clientX, y: e.clientY };
       arTouchYawOffset = (arTouchYawOffset + dx * 0.45 + 360) % 360;
-      x = Math.max(-90, Math.min(90, x + dx * 0.5));
-      y = Math.max(-60, Math.min(60, y + dy * 0.5));
-      orb.style.transform = `translate(calc(-50% + ${x}px),calc(-50% + ${y}px))`;
-      cross.style.transform = `translate(calc(-50% + ${x * 0.5}px),calc(-50% + ${y * 0.5}px))`;
+      arTouchPitchOffset = Math.max(-45, Math.min(45, arTouchPitchOffset - dy * 0.25));
       updateHeadingUI();
     };
     screen.onpointerup = () => { lastPtr = null; };
@@ -1736,7 +1893,7 @@
 
     // Server-side authoritative Haversine <= 30m & Time Capsule check via Supabase RPC
     if (isLiveSupabase() && d.fromSupabase) {
-      $("arStatus").textContent = "VERIFYING 30M GEOFENCE ON SERVER...";
+      $("arStatus").textContent = `VERIFYING ${GEOFENCE_METERS}M GEOFENCE ON SERVER...`;
       try {
         const { data: rpc, error } = await sb.rpc("unlock_drop", {
           drop_id: d.id,
@@ -1811,10 +1968,13 @@
     $("arTargetBar").classList.add("hidden");
     $("arBearingRing").classList.add("hidden");
     $("arCrosshair").classList.add("hidden");
+    $("arEdgeHint").classList.add("hidden");
+    $("arSpatialTarget").classList.add("hidden");
     $("arDistancePanel").classList.add("hidden");
     $("arOrb").classList.add("hidden");
     $("arInstructions").classList.add("hidden");
     $("arBottomBar").classList.add("hidden");
+    collapseMinimap();
 
     // Render Snapchat-style Full-Screen Media Reveal for Photo / Video
     if (revealed.mediaType === "photo" || revealed.mediaType === "video") {
@@ -1967,7 +2127,9 @@
     $("arScreen").onpointerup = null;
     $("arScreen").onpointercancel = null;
     arTouchYawOffset = 0;
+    arTouchPitchOffset = 0;
     wasInRangeInAR = false;
+    collapseMinimap();
 
     const wasRevealed = !$("revealCard").classList.contains("hidden") || !$("mediaRevealStage").classList.contains("hidden");
     $("revealCard").classList.add("hidden");
@@ -2099,11 +2261,12 @@
     });
     $("dropHereButton").onclick = createDrop;
 
-    // AR & Reveals & Tactical Minimap
+    // AR & Reveals & Interactive Tactical Radar
     $("huntButton").onclick = openNearestHunt;
     $("huntLockedARButton").onclick = openAR;
     $("openARButton").onclick = openAR;
     $("arNextTargetBtn").onclick = cycleHuntTarget;
+    $("arDemoStepBtn").onclick = moveDemo;
     $("arOrb").onclick = unlockDrop;
     $("closeAR").onclick = closeAR;
     $("finishReveal").onclick = closeAR;
@@ -2111,6 +2274,14 @@
     $("finishMediaReveal").onclick = closeAR;
     $("tacticalMinimap").onclick = toggleMinimapExpand;
     $("miniExpandBtn").onclick = toggleMinimapExpand;
+    $("radarBackdrop").onclick = collapseMinimap;
+    $("radarDropStrip").addEventListener("click", (e) => {
+      const chip = e.target.closest("[data-drop-id]");
+      if (chip) {
+        e.stopPropagation();
+        selectRadarDrop(chip.dataset.dropId);
+      }
+    });
 
     $("playVoiceFallback").onclick = () => {
       $("revealedVoice").play().then(() => $("playVoiceFallback").classList.add("hidden")).catch(() => toast("TAP AUDIO CONTROLS TO PLAY", "error"));
